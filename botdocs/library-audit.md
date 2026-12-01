@@ -29,11 +29,14 @@ what was fixed, and what is still missing.
 | rustc-dev-guide | 2766 | 0 | 22 |
 | rust-cookbook | 952 | 0 | 10 |
 | rust-forge | 1189 | 0 | 2 |
+| wasm-bindgen | 698 | 1 | 1 |
 | edition-guide, nomicon, unsafe-code-guidelines | | 0 | 1 each |
 | all others | | 0 | 0 |
 
 Every one of these was checked against the upstream page and is broken upstream too
 (typos like `enumerations.mdr`, anchors to renamed headings, mixed-case fragments).
+wasm-bindgen was added later: its `catch.md` links `../catch-unwind.md` one directory short,
+and `deployment.md` links `#source-phase-imports`, which no heading defines.
 Before the fixes there were about 1100 broken links and anchors,
 plus about 150 broken images.
 

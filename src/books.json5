@@ -91,6 +91,14 @@
             commit: "f08d4fff0e060fb4081222b0ad624e0bd7ec247d",
         },
         {
+            slug: "wasm-bindgen",
+            name: "The wasm-bindgen Guide",
+            repo: "https://github.com/wasm-bindgen/wasm-bindgen",
+            upstream_url: "https://wasm-bindgen.github.io/wasm-bindgen/",
+            book_path: "guide",
+            commit: "c53cd94b53cb6fe6579ef02ef3caf46255a0326a",
+        },
+        {
             slug: "rand-book",
             name: "The Rand Book",
             repo: "https://github.com/rust-random/book",
