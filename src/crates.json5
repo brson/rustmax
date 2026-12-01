@@ -160,6 +160,11 @@
             maintainer: "bluss",
         },
         {
+            name: "js-sys",
+            category: "ffi",
+            short_desc: "JavaScript builtin bindings",
+        },
+        {
             name: "jiff",
             category: "time",
             short_desc: "Dates and time",
@@ -381,6 +386,16 @@
             category: "system",
             short_desc: "Directory traversal",
             maintainer: "burntsushi",
+        },
+        {
+            name: "wasm-bindgen",
+            category: "ffi",
+            short_desc: "JavaScript interop for wasm",
+        },
+        {
+            name: "wasm-bindgen-futures",
+            category: "ffi",
+            short_desc: "Promises as futures for wasm",
         },
         {
             name: "xshell",

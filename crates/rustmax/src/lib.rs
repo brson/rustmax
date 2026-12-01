@@ -500,6 +500,13 @@ pub mod itertools {
     pub use ::itertools::*;
 }
 
+#[cfg(feature = "js-sys")]
+pub mod js_sys {
+    #![doc = include_str!("../doc-src/crate-js-sys.md")]
+
+    pub use ::js_sys::*;
+}
+
 #[cfg(feature = "jiff")]
 pub mod jiff {
     #![doc = include_str!("../doc-src/crate-jiff.md")]
@@ -800,6 +807,20 @@ pub mod walkdir {
     #![doc = include_str!("../doc-src/crate-walkdir.md")]
 
     pub use ::walkdir::*;
+}
+
+#[cfg(feature = "wasm-bindgen")]
+pub mod wasm_bindgen {
+    #![doc = include_str!("../doc-src/crate-wasm-bindgen.md")]
+
+    pub use ::wasm_bindgen::*;
+}
+
+#[cfg(feature = "wasm-bindgen-futures")]
+pub mod wasm_bindgen_futures {
+    #![doc = include_str!("../doc-src/crate-wasm-bindgen-futures.md")]
+
+    pub use ::wasm_bindgen_futures::*;
 }
 
 #[cfg(feature = "xshell")]

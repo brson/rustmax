@@ -212,12 +212,15 @@ of crates:
   serde, serde_json, toml, rand, itertools, log, parsing (nom),
   hashing (blake3, sha2, ahash, rustc-hash) and dates (jiff, chrono).
 - `rmx-profile-portable`: everything above plus clap, rayon, regex,
-  tempfile, thiserror, env_logger, url, walkdir, flate2, tar,
-  zip and others. Compiles for WASM and musl. The default choice for
-  new projects.
-- `rmx-profile-std`: everything above plus native-only crates: ignore,
+  tempfile, thiserror, env_logger, url, walkdir, flate2, tar and
+  others. Compiles for WASM and musl. The default choice for new
+  projects.
+- `rmx-profile-web`: portable plus wasm-bindgen, js-sys,
+  wasm-bindgen-futures and zip, and the JavaScript backends of rand,
+  chrono and jiff. For `wasm32-unknown-unknown` in a browser or Node.
+- `rmx-profile-std`: portable plus native-only crates: ignore,
   image, indicatif, notify, proptest, rustyline, tera, termcolor,
-  xshell, ctrlc, socket2.
+  xshell, ctrlc, socket2, zip.
 - `rmx-profile-tokio`: everything above plus tokio, hyper, reqwest and
   tower.
 - `rmx-profile-build-script` (cc, bindgen) and
@@ -408,11 +411,32 @@ project's docs before adding one.
 
 ## WebAssembly
 
-`rmx-profile-portable` compiles for `wasm32-unknown-unknown`, and in
-doing so enables `getrandom`'s `js` backend and chrono's `wasmbind`.
-Those import wasm-bindgen functions, so a module built for a
-non-browser runtime (wasmi, wasmtime) needs those imports satisfied,
-even if nothing calls them.
+`rmx-profile-portable` builds a `wasm32-unknown-unknown` module with
+no imports, which runs in any host (browsers, wasmtime, wasmi). That
+target has no clock, threads, file system or entropy: `Utc::now()`,
+`Timestamp::now()`, `Instant::now()` and `thread::spawn` panic, and
+`rmx::rand::rng()` does not exist in this profile on any target.
+On `wasm32-wasip1` the clock and file system work.
+
+For a module that runs under JavaScript, enable `rmx-profile-web` for
+that target only. Its features do nothing elsewhere:
+
+```toml
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+rmx = { workspace = true, features = ["rmx-profile-web"] }
+```
+
+It makes `rng()` and `now()` work through JavaScript, and re-exports
+`rmx::wasm_bindgen`, `rmx::js_sys` and `rmx::wasm_bindgen_futures`.
+The module then imports JavaScript functions and must be processed
+by the `wasm-bindgen` CLI (or `wasm-pack`, `trunk`), whose version
+must exactly match the `wasm-bindgen` crate in `Cargo.lock`.
+`rustmax install-tool wasm-bindgen` installs the latest CLI.
+
+`#[wasm_bindgen]` names `::wasm_bindgen` in its output. Through the
+re-export pass the path on each top-level use:
+`#[wasm_bindgen(wasm_bindgen = rmx::wasm_bindgen)]`. The `js_sys`
+and `wasm_bindgen_futures` arguments do the same for those crates.
 
 
 ## Error messages and their fixes
@@ -427,11 +451,16 @@ even if nothing calls them.
   `derive_more::Error`.
 - `cannot find 'foo' in 'rmx'` (E0433): the crate is not enabled. Add it to
   `rmx.features` (see "Profiles").
-- `cannot find function 'rng' in module 'rmx::rand'`: the project is
-  on rustmax 0.0.12 or older with `rmx-profile-portable`, which lacks
-  the thread-local generator. Use a seeded `StdRng`, or enable
-  `rand/thread_rng` with a feature-only dependency (see "Enabling a
-  feature of a re-exported crate").
+- `cannot find function 'rng' in module 'rmx::rand'`: the project uses
+  `rmx-profile-portable`, which lacks the thread-local generator
+  (0.0.13 had it, other versions do not). Use a seeded `StdRng`, enable
+  `rmx-profile-web` for `wasm32-unknown-unknown` (see "WebAssembly"),
+  or for native-only code enable `rand/thread_rng` with a feature-only
+  dependency (see "Enabling a feature of a re-exported crate").
+- After upgrading to 0.0.15, `zip` is missing from `rmx`: it moved
+  from `rmx-profile-portable` to `rmx-profile-std` and
+  `rmx-profile-web`, because it forces wasm-bindgen imports on
+  `wasm32`. Enable `zip` in `rmx.features` to keep it.
 - A method from an extension trait is missing (`.sorted()`,
   `.random_range()`, `.context()`): add `use rmx::prelude::*;`.
 - After upgrading from 0.0.13 or older, `cannot find type 'Ordering'`

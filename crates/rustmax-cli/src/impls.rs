@@ -160,6 +160,10 @@ impl Tool {
                 display_name: "tokei",
                 impl_complete: true,
             },
+            WasmBindgen => ToolAttrs {
+                display_name: "wasm-bindgen",
+                impl_complete: true,
+            },
 
             /* non-rust */
             Mold => ToolAttrs {
@@ -204,6 +208,9 @@ impl Tool {
             Ripgrep => "ripgrep",
             Sd => "sd",
             Tokei => "tokei",
+            // The CLI must be the exact version of the `wasm-bindgen` crate it
+            // processes. Installing the latest matches a freshly updated lockfile.
+            WasmBindgen => "wasm-bindgen-cli",
             _ => todo!("rustmax does not manage {} yet", self.attrs().display_name),
         };
         Installer::Cargo(package)

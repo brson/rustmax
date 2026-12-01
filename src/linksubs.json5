@@ -165,6 +165,12 @@
     "api/chrono/struct.DateTime.html",
     "crate::chrono::TimeZone":
     "api/chrono/trait.TimeZone.html",
+    "crate::js_sys":
+    "api/rustmax/js_sys/index.html",
+    "crate::wasm_bindgen":
+    "api/rustmax/wasm_bindgen/index.html",
+    "crate::wasm_bindgen_futures":
+    "api/rustmax/wasm_bindgen_futures/index.html",
     "crate::jiff":
     "api/rustmax/jiff/index.html",
 
@@ -641,6 +647,38 @@
     "api/termcolor/struct.BufferWriter.html",
     "crate::termcolor::Buffer":
     "api/termcolor/struct.Buffer.html",
+
+    // wasm-bindgen
+    "crate::wasm_bindgen::JsValue":
+    "api/wasm_bindgen/struct.JsValue.html",
+    "crate::wasm_bindgen::JsCast":
+    "api/wasm_bindgen/trait.JsCast.html",
+
+    // js-sys
+    "crate::js_sys::Array":
+    "api/js_sys/struct.Array.html",
+    "crate::js_sys::Object":
+    "api/js_sys/struct.Object.html",
+    "crate::js_sys::Promise":
+    "api/js_sys/struct.Promise.html",
+    "crate::js_sys::Date":
+    "api/js_sys/struct.Date.html",
+    "crate::js_sys::Math":
+    "api/js_sys/Math/index.html",
+    "crate::js_sys::JSON":
+    "api/js_sys/JSON/index.html",
+    "crate::js_sys::Reflect":
+    "api/js_sys/Reflect/index.html",
+    "crate::js_sys::Uint8Array":
+    "api/js_sys/struct.Uint8Array.html",
+
+    // wasm-bindgen-futures
+    "crate::wasm_bindgen_futures::JsFuture":
+    "api/wasm_bindgen_futures/struct.JsFuture.html",
+    "crate::wasm_bindgen_futures::future_to_promise":
+    "api/wasm_bindgen_futures/fn.future_to_promise.html",
+    "crate::wasm_bindgen_futures::spawn_local":
+    "api/wasm_bindgen_futures/fn.spawn_local.html",
 
     // libc
     "crate::libc::open":

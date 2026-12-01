@@ -80,6 +80,13 @@ rmx-crates-portable = [
   "unicode-segmentation",
   "url",
   "walkdir",
+]
+
+rmx-crates-web = [
+  "rmx-crates-portable",
+  "js-sys",
+  "wasm-bindgen",
+  "wasm-bindgen-futures",
   "zip",
 ]
 
@@ -96,6 +103,7 @@ rmx-crates-std = [
   "tera",
   "termcolor",
   "xshell",
+  "zip",
 ]
 
 rmx-crates-tokio = [
@@ -141,6 +149,12 @@ rmx-profile-portable = [
   "rmx-crates-portable",
 ]
 
+rmx-profile-web = [
+  "rmx-profile-portable",
+  "rmx-feature-web",
+  "rmx-crates-web",
+]
+
 rmx-profile-std = [
   "rmx-rustlibs-std",
   "rmx-feature-std",
@@ -169,6 +183,7 @@ rmx-profile-proc-macro = [
 
 rmx-profile-max = [
   "rmx-profile-std",
+  "rmx-profile-web",
   "rmx-profile-tokio",
   "rmx-profile-build-script",
   "rmx-profile-proc-macro",
@@ -209,6 +224,7 @@ rmx-feature-std-portable = [
   "http?/std",
   "itertools?/use_std",
   "jiff?/std",
+  "js-sys?/std",
   "libc?/std",
   "log?/std",
   "memchr?/std",
@@ -226,6 +242,8 @@ rmx-feature-std-portable = [
   "semver?/std",
   "serde?/std",
   "serde_json?/std",
+  "wasm-bindgen?/std",
+  "wasm-bindgen-futures?/std",
 ]
 
 rmx-feature-std = [
@@ -245,6 +263,7 @@ rmx-feature-std = [
   "http?/std",
   "itertools?/use_std",
   "jiff?/std",
+  "js-sys?/std",
   "libc?/std",
   "log?/std",
   "memchr?/std",
@@ -262,13 +281,16 @@ rmx-feature-std = [
   "semver?/std",
   "serde?/std",
   "serde_json?/std",
+  "wasm-bindgen?/std",
+  "wasm-bindgen-futures?/std",
 ]
 
 rmx-feature-default-portable = [
   #"ahash?/default",
   "ahash?/compile-time-rng",
   "bindgen?/default",
-  "chrono?/default",
+  "chrono?/clock",
+  "chrono?/oldtime",
   "clap?/default",
   "derive_more?/default",
   "env_logger?/default",
@@ -334,9 +356,6 @@ rmx-feature-more-portable = [
   "http-body-util?/full",
   "hyper?/full",
   "hyper-util?/full",
-  "rand?/thread_rng",
-  # thread_rng needs a system RNG, which on wasm32-unknown-unknown is JS.
-  "_getrandom/wasm_js",
   #"rand?/small_rng",
   "reqwest?/blocking",
   "reqwest?/json",
@@ -344,6 +363,15 @@ rmx-feature-more-portable = [
   "serde?/rc",
   "tokio?/full",
   "tower?/full",
+]
+
+# Features for wasm32-unknown-unknown in a JavaScript host, which use wasm-bindgen.
+# They do nothing on other targets.
+rmx-feature-web = [
+  "chrono?/wasmbind",
+  "jiff?/js",
+  "rand?/thread_rng",
+  "_getrandom/wasm_js",
 ]
 
 # non-default features that we turn on by default for convenience
@@ -444,6 +472,7 @@ hyper = { version = "1.6.0", optional = true, default-features = false }
 hyper-util = { version = "0.1.21", optional = true, default-features = false }
 indicatif = { version = "0.18", optional = true, default-features = false }
 itertools = { version = "0.15.0", optional = true, default-features = false }
+js-sys = { version = "0.3.106", optional = true, default-features = false }
 jiff = { version = "0.2.1", optional = true, default-features = false }
 json5 = { version = "1.3.0", optional = true, default-features = false }
 libc = { version = "0.2.169", optional = true, default-features = false }
@@ -485,12 +514,14 @@ tower = { version = "0.5.2", optional = true, default-features = false }
 unicode-segmentation = { version = "1.12.0", optional = true, default-features = false }
 url = { version = "2.5.4", optional = true, default-features = false }
 walkdir = { version = "2.5.0", optional = true, default-features = false }
+wasm-bindgen = { version = "0.2.129", optional = true, default-features = false }
+wasm-bindgen-futures = { version = "0.4.79", optional = true, default-features = false }
 xshell = { version = "0.2.7", optional = true, default-features = false }
 zip = { version = "9.0", optional = true, default-features = false }
 
 
 # Indirect dependencies we want to control versions or features of
 
-# rand's thread_rng on wasm32-unknown-unknown, enabled by the portable profile.
-# The wasm_js backend is inert on every other target.
+# The JavaScript random number source for rand's thread_rng on wasm32-unknown-unknown,
+# enabled by rmx-feature-web. The wasm_js backend is inert on every other target.
 _getrandom = { package = "getrandom", version = "0.4", optional = true, default-features = false }

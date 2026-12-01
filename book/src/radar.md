@@ -224,7 +224,6 @@ but that are not yet part of Rustmax.
 ## Wanted
 
 - gRPC
-- wasm crates and tools, wasm-bindgen
 - threadpool
 - parser generator (pest?)
 - alternative to bitflags

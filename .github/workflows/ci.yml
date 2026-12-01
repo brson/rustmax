@@ -17,7 +17,7 @@ jobs:
       - name: Install Rust nightly
         uses: dtolnay/rust-toolchain@nightly
         with:
-          targets: wasm32-unknown-unknown, x86_64-unknown-linux-musl
+          targets: wasm32-unknown-unknown, wasm32-wasip1, x86_64-unknown-linux-musl
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2

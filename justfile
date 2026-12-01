@@ -47,8 +47,12 @@ test-rustdoc:
 test-musl:
     cargo check -p rustmax --target x86_64-unknown-linux-musl --features rmx-profile-portable
 
+# The portable profile must build a wasm module that imports nothing.
 test-wasm:
-    cargo check -p rustmax --target wasm32-unknown-unknown --features rmx-profile-portable
+    cargo build -p rustmax-wasm-test --target wasm32-unknown-unknown
+    node crates/rustmax-wasm-test/run.mjs target/wasm32-unknown-unknown/debug/rustmax_wasm_test.wasm
+    cargo check -p rustmax --target wasm32-wasip1 --features rmx-profile-portable
+    cargo check -p rustmax --target wasm32-unknown-unknown --features rmx-profile-web
 
 test-min-version-build: maint-lock-minimum-versions
     cargo test -p rustmax --features rmx-profile-std
@@ -57,7 +61,7 @@ test-min-version-build: maint-lock-minimum-versions
 test-demoapp:
     cd demoapp && cargo test
 
-test-ci-linux: test test-musl test-demoapp
+test-ci-linux: test test-musl test-wasm test-demoapp
 
 test-ci-win: test
 

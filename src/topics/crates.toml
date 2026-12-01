@@ -446,6 +446,24 @@ aliases = ["C compiler", "build C code", "build.rs", "build script", "compile C"
 category = "crate"
 brief = "Compile C/C++ code in build scripts"
 
+[topics.wasm-bindgen-crate]
+name = "wasm-bindgen"
+aliases = ["WebAssembly", "wasm", "JavaScript interop", "call JavaScript", "browser", "JsValue", "JsCast", "extern JavaScript"]
+category = "crate"
+brief = "Interop between WebAssembly and JavaScript"
+
+[topics.js-sys]
+name = "js-sys"
+aliases = ["JavaScript builtins", "JS Array", "JS Object", "Promise", "Date", "Uint8Array", "Reflect"]
+category = "crate"
+brief = "Bindings to the JavaScript standard builtin objects"
+
+[topics.wasm-bindgen-futures]
+name = "wasm-bindgen-futures"
+aliases = ["JsFuture", "spawn_local", "promise to future", "future_to_promise", "async wasm"]
+category = "crate"
+brief = "Convert between JavaScript promises and Rust futures"
+
 # Image
 
 [topics.image-crate]

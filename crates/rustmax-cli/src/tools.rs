@@ -54,6 +54,7 @@ pub enum Tool {
     Ripgrep,
     Sd,
     Tokei,
+    WasmBindgen,
 
     /* non-rust */
     Mold,

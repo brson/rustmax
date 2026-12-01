@@ -1986,10 +1986,12 @@ dependencies = [
  "jiff-core",
  "jiff-static",
  "jiff-tzdb-platform",
+ "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "wasm-bindgen",
  "windows-link",
 ]
 
@@ -3534,6 +3536,7 @@ dependencies = [
  "indicatif",
  "itertools 0.15.0",
  "jiff",
+ "js-sys",
  "json5",
  "libc",
  "libm",
@@ -3574,6 +3577,8 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "walkdir",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "xshell",
  "zip",
 ]
@@ -3657,6 +3662,13 @@ dependencies = [
  "serde_json",
  "serde_stacker",
  "syntect",
+]
+
+[[package]]
+name = "rustmax-wasm-test"
+version = "0.0.14"
+dependencies = [
+ "rustmax",
 ]
 
 [[package]]

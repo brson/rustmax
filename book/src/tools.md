@@ -23,6 +23,7 @@
   [`cargo-generate`](#-cargo-generate)
 - More Rust tools:
   [`clippy-control`](#-clippy-control)
+  [`wasm-bindgen`](#-wasm-bindgen)
 - Non-Rust tools for Rust:
   [`mold`](#-mold)
 - More general developer tools:
@@ -241,6 +242,22 @@ cargo install clippy-control
 
 > 🌞 [`crates.io` Page](https://crates.io/crates/clippy-control)\
 > 👁️  [Source Repository](https://github.com/Ogeon/clippy-control)
+
+
+### 🌞 `wasm-bindgen`
+
+Generates the JavaScript glue that loads a `wasm32-unknown-unknown` module
+built with the `wasm-bindgen` crate, and rewrites the module to match.
+Its version must exactly match the version of the `wasm-bindgen` crate
+in the project's `Cargo.lock`.
+`wasm-pack` and `trunk` run it as part of their builds.
+
+```
+rustmax install-tool wasm-bindgen
+```
+
+> 🌞 [`crates.io` Page](https://crates.io/crates/wasm-bindgen-cli)\
+> 👁️  [The `wasm-bindgen` Guide](https://wasm-bindgen.github.io/wasm-bindgen/)
 
 
 

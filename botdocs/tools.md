@@ -40,6 +40,7 @@ Tests: unit tests in `cargo_install.rs` and `impls.rs` run with `cargo test`.
 - [gist](https://crates.io/crates/gist) - post gists
 - [ripgrep](https://crates.io/crates/ripgrep) - fast and convenient code grep
 - [tokei](https://crates.io/crates/tokei) - count lines of code
+- [wasm-bindgen](https://crates.io/crates/wasm-bindgen-cli) - JavaScript glue for wasm modules
 - just
 - [`jaq`](https://crates.io/crates/jaq) - jq clone for querying JSON
 - sd
