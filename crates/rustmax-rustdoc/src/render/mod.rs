@@ -309,6 +309,13 @@ impl<'a> RenderContext<'a> {
         best.map(|(url, _)| url)
     }
 
+    /// The URL of an item's source in the code browser, from a page `current_depth` deep,
+    /// if the docs have one and it has the item's file.
+    pub fn source_url(&self, item: &rustdoc_types::Item, current_depth: usize) -> Option<String> {
+        let url = self.config.source_links.as_ref()?.url(item.span.as_ref()?)?;
+        Some(format!("{}{url}", "../".repeat(current_depth)))
+    }
+
     /// The URL of a local item's page, if it has one.
     pub fn page_url(&self, id: &Id, current_depth: usize) -> Option<String> {
         let (path, kind) = self.pages.canonical.get(id)?;
@@ -766,6 +773,16 @@ mod tests {
             url,
             Some("../../mycrate/thread/trait.MyTrait.html#method.do_stuff".to_string()),
         );
+    }
+
+    /// The anchors a type or trait page has, which the code browser links members to.
+    #[test]
+    fn page_anchors_match_rendered_members() {
+        let krate = test_crate();
+        let impl_index = build_impl_index(&krate);
+        assert_eq!(item::page_anchors(&krate, &impl_index, &Id(ENUM_DEF)), ["variant.Ok", "variant.Err"]);
+        assert_eq!(item::page_anchors(&krate, &impl_index, &Id(TRAIT_DEF)), ["method.do_stuff"]);
+        assert!(item::page_anchors(&krate, &impl_index, &Id(SPAWN_DEF)).is_empty());
     }
 
     /// Blanket impls are listed by header alone; other impls keep their members' docs.

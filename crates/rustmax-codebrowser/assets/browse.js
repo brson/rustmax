@@ -45,6 +45,13 @@
         return loadShard(Math.floor(id / SHARD_SIZE)).then(shard => shard[id]);
     }
 
+    // A symbol's docs: `api` in docs generated alongside the browser,
+    // relative to its root, or `url` published elsewhere.
+    function docsUrl(s) {
+        if (s.api) return root + s.api;
+        return s.url;
+    }
+
     // Hover cards.
 
     const card = document.getElementById('card');
@@ -86,7 +93,7 @@
         if (s.k) meta += '<span class="rb-kind">' + escapeHtml(s.k) + '</span>';
         if (s.pkg) meta += '<span>' + escapeHtml(s.pkg) + '</span>';
         if (s.def) meta += '<a href="' + escapeHtml(root + s.def) + '">definition</a>';
-        if (s.url) meta += '<a href="' + escapeHtml(s.url) + '">docs</a>';
+        if (docsUrl(s)) meta += '<a href="' + escapeHtml(docsUrl(s)) + '">docs</a>';
         meta += '<button data-refs="' + id + '">' + count(s.refs) + ' references</button>';
         if (s.imps) meta += '<button data-refs="' + id + '">' + count(s.imps) + ' implementations</button>';
         if (s.impls) meta += '<button data-refs="' + id + '">' + count(s.impls) + ' impls</button>';
@@ -172,7 +179,7 @@
             html += '<h2>' + escapeHtml(s.p) + '</h2>';
             let meta = s.k ? escapeHtml(s.k) : '';
             if (s.def) meta += ', <a href="' + escapeHtml(root + s.def) + '">definition</a>';
-            if (s.url) meta += ', <a href="' + escapeHtml(s.url) + '">docs</a>';
+            if (docsUrl(s)) meta += ', <a href="' + escapeHtml(docsUrl(s)) + '">docs</a>';
             if (s.implements) meta += ', implements ' + linkOrText(s.implements.p, s.implements.def);
             html += '<div class="rb-kind">' + meta + '</div>';
             html += locationsHtml('Implementations', s.imps);
@@ -197,9 +204,10 @@
         if (external) {
             const newTab = e.ctrlKey || e.metaKey;
             symbol(Number(external.dataset.s)).then(s => {
-                if (!s || !s.url) return;
-                if (newTab) window.open(s.url);
-                else window.location.href = s.url;
+                const url = s && docsUrl(s);
+                if (!url) return;
+                if (newTab) window.open(url);
+                else window.location.href = url;
             });
             return;
         }

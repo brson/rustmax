@@ -13,6 +13,7 @@
 //! Optionally, rustdoc JSON adds trait and impl navigation,
 //! which SCIP does not provide.
 
+mod docs;
 mod files;
 mod graph;
 mod highlight;
@@ -25,8 +26,10 @@ mod summary;
 mod symbol;
 
 use rmx::prelude::*;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+pub use docs::Docs;
 pub use render::Stats;
 
 /// Options for building a browser site.
@@ -46,6 +49,24 @@ pub struct Config {
 
 /// Build the browser site, returning where it was written and what it contains.
 pub fn build(config: &Config) -> AnyResult<(PathBuf, Stats)> {
+    let prepared = prepare(config)?;
+    let stats = prepared.render(None)?;
+    Ok((prepared.output, stats))
+}
+
+/// A workspace indexed and walked, ready to render.
+///
+/// Building in two steps lets API docs generated alongside the browser
+/// learn which files it has pages for before either is rendered.
+pub struct Prepared {
+    metadata: metadata::Metadata,
+    index: index::Index,
+    files: Vec<files::SourceFile>,
+    output: PathBuf,
+}
+
+/// Index and walk the workspace.
+pub fn prepare(config: &Config) -> AnyResult<Prepared> {
     let metadata = metadata::Metadata::load(&config.workspace)?;
     let root = &metadata.workspace_root;
     let output = config.output.clone().unwrap_or_else(|| render::default_output(&metadata));
@@ -68,14 +89,38 @@ pub fn build(config: &Config) -> AnyResult<(PathBuf, Stats)> {
 
     let excludes = [output.clone(), metadata.target_directory.clone()];
     let files = files::walk(root, &excludes, &config.exclude)?;
+    Ok(Prepared { metadata, index, files, output })
+}
 
-    eprintln!("Rendering {} files to {}...", files.len(), output.display());
-    if output.exists() {
-        clear_output(&output)?;
+impl Prepared {
+    pub fn workspace_root(&self) -> &Path {
+        &self.metadata.workspace_root
     }
-    let site = render::Site { metadata: &metadata, index: &index, files: &files, output: &output };
-    let stats = render::render(&site)?;
-    Ok((output, stats))
+
+    pub fn output(&self) -> &Path {
+        &self.output
+    }
+
+    /// The workspace-relative paths, with `/` separators, of the files that get pages.
+    pub fn rendered_files(&self) -> HashSet<String> {
+        self.files.iter().filter(|f| f.text.is_some()).map(|f| f.path.clone()).collect()
+    }
+
+    /// Render the site, linking symbols to `docs` where they have them.
+    pub fn render(&self, docs: Option<&Docs>) -> AnyResult<Stats> {
+        eprintln!("Rendering {} files to {}...", self.files.len(), self.output.display());
+        if self.output.exists() {
+            clear_output(&self.output)?;
+        }
+        let site = render::Site {
+            metadata: &self.metadata,
+            index: &self.index,
+            files: &self.files,
+            output: &self.output,
+            docs,
+        };
+        render::render(&site)
+    }
 }
 
 /// Remove a previous build, refusing to delete a directory that does not look like one.

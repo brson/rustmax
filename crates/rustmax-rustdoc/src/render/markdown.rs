@@ -341,7 +341,7 @@ fn matches_kind_filter(location: &ItemLocation, filter: Option<ItemKind>) -> boo
 }
 
 /// Build an HTML URL from an item location.
-fn build_url(location: &ItemLocation, current_depth: usize) -> String {
+pub(crate) fn build_url(location: &ItemLocation, current_depth: usize) -> String {
     let prefix = "../".repeat(current_depth);
 
     // Handle enum variants: link to parent enum with #variant.Name anchor.

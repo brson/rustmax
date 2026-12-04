@@ -26,6 +26,7 @@ fn page_base(ctx: &RenderContext, item: &RenderableItem, tera_ctx: &mut Context)
     tera_ctx.insert("item_path", &item.path);
     tera_ctx.insert("path_to_root", &path_to_root);
     tera_ctx.insert("breadcrumbs", &super::build_breadcrumbs(&item.path, depth));
+    tera_ctx.insert("source_url", &ctx.source_url(item.item, depth));
     tera_ctx.insert("attrs", &render_attrs(item.item));
     tera_ctx.insert("deprecation", &render_deprecation(item.item));
 
@@ -494,4 +495,60 @@ fn collect_impl_members(
         });
     }
     members
+}
+
+/// The member anchors on the page of a struct, union, enum, or trait, like `method.new`,
+/// as its template writes them.
+pub(crate) fn page_anchors(krate: &rustdoc_types::Crate, impl_index: &crate::types::ImplIndex, id: &Id) -> Vec<String> {
+    let Some(item) = krate.index.get(id) else {
+        return Vec::new();
+    };
+    let name_of = |id: &Id| krate.index.get(id).and_then(|i| i.name.clone());
+    let mut anchors = Vec::new();
+    match &item.inner {
+        ItemEnum::Struct(s) => {
+            match &s.kind {
+                StructKind::Plain { fields, .. } => {
+                    anchors.extend(fields.iter().filter_map(name_of).map(|n| format!("structfield.{n}")));
+                }
+                StructKind::Tuple(fields) => {
+                    anchors.extend(fields.iter().enumerate().filter(|(_, f)| f.is_some()).map(|(i, _)| format!("structfield.{i}")));
+                }
+                StructKind::Unit => {}
+            }
+        }
+        ItemEnum::Union(u) => {
+            anchors.extend(u.fields.iter().filter_map(name_of).map(|n| format!("structfield.{n}")));
+        }
+        ItemEnum::Enum(e) => {
+            anchors.extend(e.variants.iter().filter_map(name_of).map(|n| format!("variant.{n}")));
+        }
+        ItemEnum::Trait(t) => {
+            for member in t.items.iter().filter_map(|id| krate.index.get(id)) {
+                let Some(name) = &member.name else { continue };
+                match member.inner {
+                    ItemEnum::AssocType { .. } => anchors.push(format!("associatedtype.{name}")),
+                    ItemEnum::AssocConst { .. } => anchors.push(format!("associatedconstant.{name}")),
+                    ItemEnum::Function(_) => anchors.push(format!("method.{name}")),
+                    _ => {}
+                }
+            }
+            return anchors;
+        }
+        _ => return anchors,
+    }
+    // Members of impls on the type, as `insert_impls` lists them.
+    for impl_info in impl_index.type_impls.get(id).into_iter().flatten() {
+        if impl_info.impl_.blanket_impl.is_some() {
+            continue;
+        }
+        for member in impl_info.impl_.items.iter().filter_map(|id| krate.index.get(id)) {
+            if matches!(member.inner, ItemEnum::Function(_) | ItemEnum::AssocType { .. } | ItemEnum::AssocConst { .. })
+                && let Some(name) = &member.name
+            {
+                anchors.push(format!("method.{name}"));
+            }
+        }
+    }
+    anchors
 }

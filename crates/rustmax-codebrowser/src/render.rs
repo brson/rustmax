@@ -1,5 +1,6 @@
 //! Page generation.
 
+use crate::docs::Docs;
 use crate::files::SourceFile;
 use crate::graph;
 use crate::highlight::{Highlighter, Link, escape};
@@ -62,6 +63,8 @@ pub struct Site<'a> {
     pub index: &'a Index,
     pub files: &'a [SourceFile],
     pub output: &'a Path,
+    /// API docs generated alongside, to link symbols to.
+    pub docs: Option<&'a Docs<'a>>,
 }
 
 struct Renderer<'a> {
@@ -528,7 +531,15 @@ impl<'a> Renderer<'a> {
 
     fn write_deps_page(&self) -> AnyResult<()> {
         let members: BTreeSet<&str> = self.packages.values().map(|p| p.name.as_str()).collect();
-        let usage = summary::dependency_usage(self.site.index, &self.owners, &members);
+        let mut usage = summary::dependency_usage(self.site.index, &self.owners, &members);
+        if let Some(docs) = self.site.docs {
+            // The deps page is one level down, in the asset directory.
+            for dep in &mut usage {
+                if let Some(url) = docs.crate_url(&dep.package.replace('-', "_")) {
+                    dep.docs_url = format!("../{url}");
+                }
+            }
+        }
         let page = format!("{ASSET_DIR}/deps.html");
         let mut ctx = self.base_context(&page, false);
         ctx.insert("crumbs", &[
@@ -574,8 +585,11 @@ impl<'a> Renderer<'a> {
         };
         let docs = symbol.docs.as_deref().map(markdown_to_html);
         let def = symbol.def.as_ref().and_then(|d| self.def_href(d));
-        let docs_url = match (&symbol.def, &symbol.scip) {
-            (None, Some(scip)) => Some(scip.docs_url()),
+        // Docs generated alongside the browser, or failing that,
+        // for symbols outside the workspace, their published docs.
+        let api_url = self.site.docs.zip(symbol.scip.as_ref()).and_then(|(docs, scip)| docs.url(scip));
+        let docs_url = match (&api_url, &symbol.def, &symbol.scip) {
+            (None, None, Some(scip)) => Some(scip.docs_url()),
             _ => None,
         };
         // `{"n": count, "f": [[path, line, snippet, line, snippet, ...], ...]}`,
@@ -617,6 +631,7 @@ impl<'a> Renderer<'a> {
             ("doc", docs.map(|d| json!(d))),
             ("def", def.map(|d| json!(d))),
             ("url", docs_url.map(|u| json!(u))),
+            ("api", api_url.map(|u| json!(u))),
             ("refs", locations(&symbol.refs)),
             ("impls", locations(&symbol.impls)),
             ("imps", locations(&symbol.implementations)),

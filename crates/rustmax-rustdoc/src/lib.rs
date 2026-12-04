@@ -88,7 +88,7 @@ pub mod assets {
 
 use rayon::prelude::*;
 use rmx::prelude::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Configuration for documentation rendering.
@@ -102,6 +102,8 @@ pub struct RenderConfig {
     pub external_base_url: String,
     /// Crate version to display.
     pub crate_version: Option<String>,
+    /// Links from item pages to their source in a code browser, if there is one.
+    pub source_links: Option<SourceLinks>,
 }
 
 impl Default for RenderConfig {
@@ -110,7 +112,40 @@ impl Default for RenderConfig {
             output_dir: PathBuf::from("target/rmxdoc"),
             external_base_url: "https://docs.rs".to_string(),
             crate_version: None,
+            source_links: None,
         }
+    }
+}
+
+/// Links from item pages to their source, in a code browser generated alongside the docs.
+///
+/// The browser mirrors a workspace, with a page per file at
+/// `<base_url><path>.html` and an anchor per line, `#L<n>`.
+#[derive(Debug, Clone)]
+pub struct SourceLinks {
+    /// The workspace root.
+    ///
+    /// rustdoc writes spans in workspace crates relative to it, and in other crates absolute.
+    pub workspace_root: PathBuf,
+    /// The browser's root, relative to the docs root, like `../src/`.
+    pub base_url: String,
+    /// The workspace-relative paths, with `/` separators, of the files the browser has pages for.
+    pub files: HashSet<String>,
+}
+
+impl SourceLinks {
+    /// The URL of a span's first line, relative to the docs root,
+    /// if its file has a page in the browser.
+    pub fn url(&self, span: &rustdoc_types::Span) -> Option<String> {
+        let path = span.filename.strip_prefix(&self.workspace_root).unwrap_or(&span.filename);
+        if path.is_absolute() {
+            return None;
+        }
+        let path = path.components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        self.files.contains(&path).then(|| format!("{}{path}.html#L{}", self.base_url, span.begin.0))
     }
 }
 
@@ -222,18 +257,29 @@ impl RustDocSet {
         self
     }
 
+    /// Link item pages to their source in a code browser.
+    pub fn source_links(mut self, links: SourceLinks) -> Self {
+        self.config.source_links = Some(links);
+        self
+    }
+
     /// Render all crates to HTML.
     pub fn render(&self) -> AnyResult<()> {
-        // Build global item index for cross-crate linking.
-        let global_index = self.build_global_index()?;
+        self.render_with_index(&self.build_global_index()?)
+    }
 
+    /// Render all crates to HTML, with an index from [`Self::build_global_index`].
+    ///
+    /// The index locates every item's page,
+    /// so a code browser generated alongside the docs can link to them too.
+    pub fn render_with_index(&self, global_index: &GlobalItemIndex) -> AnyResult<()> {
         // Render each crate in parallel.
         self.crates.par_iter().try_for_each(|(crate_name, krate)| {
             eprintln!("Rendering {}...", crate_name);
             let ctx = render::RenderContext::new_full(
                 krate,
                 &self.config,
-                &global_index,
+                global_index,
                 &self.crates,
             )?;
             output::write_docs(&ctx)
@@ -241,7 +287,10 @@ impl RustDocSet {
     }
 
     /// Build a global index mapping item paths to their crate and URL.
-    fn build_global_index(&self) -> AnyResult<GlobalItemIndex> {
+    ///
+    /// Items are entered under their definition paths, which may go through private modules,
+    /// and every path they are presented at, all leading to their one page.
+    pub fn build_global_index(&self) -> AnyResult<GlobalItemIndex> {
         let pages = self.crates.par_iter()
             .map(|(crate_name, krate)| {
                 let tree = types::build_module_tree(krate)?;
@@ -432,8 +481,14 @@ fn index_pages(
     let mut canonical: Vec<_> = pages.canonical.iter().collect();
     canonical.sort_by(|(a_id, (a_path, _)), (b_id, (b_path, _))| (a_path, a_id).cmp(&(b_path, b_id)));
 
+    let impl_index = types::build_impl_index(krate);
     let mut by_definition = HashMap::new();
     for (id, page) in canonical {
+        let anchors = render::item::page_anchors(krate, &impl_index, id);
+        if !anchors.is_empty() {
+            let url = render::markdown::build_url(&location(page), 0);
+            index.anchors.entry(url).or_default().extend(anchors);
+        }
         insert_location(index, page.0.join("::"), location(page));
         if let Some(summary) = krate.paths.get(id) {
             insert_location(index, summary.path.join("::"), location(page));
@@ -491,9 +546,28 @@ pub struct GlobalItemIndex {
     pub items: BTreeMap<String, ItemLocation>,
     /// Full paths grouped by their last segment, built on first use.
     by_last_segment: std::sync::OnceLock<BTreeMap<String, Vec<String>>>,
+    /// The member anchors, like `method.new`, on each type and trait page, by page URL.
+    anchors: HashMap<String, HashSet<String>>,
 }
 
 impl GlobalItemIndex {
+    /// The URL, relative to the docs root, and kind of the page for the item at `path`,
+    /// like `serde_core::de::Deserialize`.
+    ///
+    /// A variant's URL is its enum's page, with the variant's anchor.
+    pub fn page_url(&self, path: &str) -> Option<(String, rustdoc_types::ItemKind)> {
+        let location = self.items.get(path)?;
+        Some((render::markdown::build_url(location, 0), location.kind))
+    }
+
+    /// Whether the page at `page_url`, from [`Self::page_url`],
+    /// documents a member with the anchor `anchor`, like `method.new`.
+    ///
+    /// Private members, for instance, are not documented.
+    pub fn has_anchor(&self, page_url: &str, anchor: &str) -> bool {
+        self.anchors.get(page_url).is_some_and(|anchors| anchors.contains(anchor))
+    }
+
     /// The full paths of every item whose last segment is `name`, in order.
     ///
     /// Resolving a bare name like `Duration` otherwise means scanning the
@@ -521,4 +595,29 @@ pub struct ItemLocation {
     pub path: Vec<String>,
     /// The kind of item.
     pub kind: rustdoc_types::ItemKind,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_links_resolve_workspace_files_with_pages() {
+        let links = SourceLinks {
+            workspace_root: PathBuf::from("/ws"),
+            base_url: "../src/".to_string(),
+            files: ["crates/a/src/lib.rs".to_string()].into_iter().collect(),
+        };
+        let span = |filename: &str| rustdoc_types::Span {
+            filename: PathBuf::from(filename),
+            begin: (12, 1),
+            end: (20, 2),
+        };
+        // Workspace crates' spans are relative, but absolute ones in the workspace work too.
+        assert_eq!(links.url(&span("crates/a/src/lib.rs")).as_deref(), Some("../src/crates/a/src/lib.rs.html#L12"));
+        assert_eq!(links.url(&span("/ws/crates/a/src/lib.rs")).as_deref(), Some("../src/crates/a/src/lib.rs.html#L12"));
+        // Files outside the workspace, or without a page, have no link.
+        assert_eq!(links.url(&span("/registry/serde/src/lib.rs")), None);
+        assert_eq!(links.url(&span("crates/a/src/other.rs")), None);
+    }
 }

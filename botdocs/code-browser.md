@@ -68,6 +68,19 @@ The rest of this file is the original investigation and design.
   Browser classes are still prefixed `rb-`.
 - `--exclude GLOB` leaves files out of the site, with `.gitignore` syntax.
   Files other than Rust over 100 KB are shown as plain text.
+- `rustmax rmxdoc-browse` generates rmxdoc API docs into `api/` and the
+  browser into `src/` of one output directory, linked to each other.
+  The browser is prepared first (`rustmax_codebrowser::prepare`), so the
+  docs know which files have pages: item and module pages get a "source"
+  link from their rustdoc span, through `rustmax_rustdoc::SourceLinks`.
+  Then the docs' `GlobalItemIndex`, built once, is given to the browser
+  (`rustmax_codebrowser::Docs`), which looks symbols up by their SCIP
+  definition path and writes an `api` URL into the symbol data, used for
+  "docs" links in preference to docs.rs. Members link to their anchor only
+  if the index records it (`GlobalItemIndex::has_anchor`), so private
+  fields and methods are not linked. Impls are looked up by self type, then
+  trait, in the impl's module, then by the one type of that name in the
+  crate. Dev-dependencies and std (without `--std`) have no local docs.
 - rust-analyzer's symbol format differs between versions. The rustup
   component (1.97.1) writes crate-root items with no module descriptor and
   the crate root as `crate/`; the 2026 standalone release wrote `lib/`.

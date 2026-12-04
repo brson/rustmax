@@ -34,6 +34,7 @@
                 {% endfor %}
             </nav>
             <h1>{% block heading %}{% endblock %}</h1>
+            {% if source_url %}<a class="source" href="{{ source_url }}">source</a>{% endif %}
         </header>
 
 {% block content %}{% endblock %}

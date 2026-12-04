@@ -101,6 +101,9 @@ enum CliCmd {
     /// Build a static cross-referenced source browser for a cargo workspace.
     Browse(CliCmdBrowse),
 
+    /// Generate API docs and a source browser for the current workspace, linked to each other.
+    RmxdocBrowse(CliCmdRmxdocBrowse),
+
     /// Validate the topic index.
     ValidateTopics(CliCmdValidateTopics),
 
@@ -318,6 +321,13 @@ struct CliCmdBrowse {
     /// Output directory. Defaults to `rmxbrowse` in the target directory.
     #[arg(short, long)]
     output: Option<std::path::PathBuf>,
+    #[command(flatten)]
+    browse: BrowseArgs,
+}
+
+/// Source browser options shared by `browse` and `rmxdoc-browse`.
+#[derive(clap::Args)]
+struct BrowseArgs {
     /// Use an existing SCIP index instead of running `rust-analyzer scip`.
     #[arg(long)]
     scip: Option<std::path::PathBuf>,
@@ -327,6 +337,18 @@ struct CliCmdBrowse {
     /// Leave out files matching a `.gitignore`-style glob, like `*.expected`. Repeatable.
     #[arg(long, value_name = "GLOB")]
     exclude: Vec<String>,
+}
+
+impl BrowseArgs {
+    fn config(&self, workspace: std::path::PathBuf, output: Option<std::path::PathBuf>) -> rustmax_codebrowser::Config {
+        rustmax_codebrowser::Config {
+            workspace,
+            output,
+            scip: self.scip.clone(),
+            rustdoc: self.rustdoc,
+            exclude: self.exclude.clone(),
+        }
+    }
 }
 
 #[derive(clap::Args)]
@@ -345,6 +367,26 @@ struct CliCmdRmxdoc {
     /// or `target/rmxdoc` with `--json`.
     #[arg(short, long)]
     output: Option<std::path::PathBuf>,
+    #[command(flatten)]
+    selection: DocSelectionArgs,
+}
+
+#[derive(clap::Args)]
+struct CliCmdRmxdocBrowse {
+    /// Output directory, with the docs in `api` and the browser in `src`.
+    ///
+    /// Defaults to `rmxdoc-browse` in the workspace's target directory.
+    #[arg(short, long)]
+    output: Option<std::path::PathBuf>,
+    #[command(flatten)]
+    selection: DocSelectionArgs,
+    #[command(flatten)]
+    browse: BrowseArgs,
+}
+
+/// What `rmxdoc` and `rmxdoc-browse` document.
+#[derive(clap::Args)]
+struct DocSelectionArgs {
     /// Package to document. May be repeated. Defaults to the whole workspace.
     #[arg(short, long, value_name = "SPEC")]
     package: Vec<String>,
@@ -360,13 +402,35 @@ struct CliCmdRmxdoc {
     /// Document only the selected packages, not their dependencies.
     #[arg(long)]
     no_deps: bool,
-    /// Also render the standard libraries, so that links to them work.
+    /// Also render the standard libraries.
     ///
-    /// Without this, references to std, core and alloc items are not links.
-    /// `core` alone renders to about 1 GB.
+    /// Without this, references to std, core and alloc items link to doc.rust-lang.org.
+    /// Adds about 80 MB.
     /// Needs the `rust-docs-json` component of the pinned nightly.
     #[arg(long)]
     std: bool,
+}
+
+impl DocSelectionArgs {
+    /// Generate rustdoc JSON for the selected packages, adding the standard libraries' with `--std`.
+    fn generate_json(&self, target_dir: &std::path::Path) -> AnyResult<Vec<std::path::PathBuf>> {
+        rustmax_rustdoc::check_json_toolchain()?;
+        let std_json = if self.std {
+            rustmax_rustdoc::std_json_files()?
+        } else {
+            vec![]
+        };
+        let selection = rmxdoc::Selection {
+            packages: &self.package,
+            features: &self.features,
+            all_features: self.all_features,
+            no_default_features: self.no_default_features,
+            no_deps: self.no_deps,
+        };
+        let mut json = rmxdoc::generate_json(&selection, &target_dir.join("rmxdoc-json"))?;
+        json.extend(std_json);
+        Ok(json)
+    }
 }
 
 impl CliOpts {
@@ -405,6 +469,7 @@ impl CliOpts {
             CliCmd::RunAllChecks(cmd) => cmd.run(),
             CliCmd::Rmxdoc(cmd) => cmd.run(),
             CliCmd::Browse(cmd) => cmd.run(),
+            CliCmd::RmxdocBrowse(cmd) => cmd.run(),
             CliCmd::ValidateTopics(cmd) => cmd.run(),
             CliCmd::ValidateLinks(cmd) => cmd.run(),
             CliCmd::AddAnalytics(cmd) => cmd.run(),
@@ -852,13 +917,7 @@ impl CliCmdSearch {
 
 impl CliCmdBrowse {
     fn run(&self) -> AnyResult<()> {
-        let config = rustmax_codebrowser::Config {
-            workspace: self.workspace.clone(),
-            output: self.output.clone(),
-            scip: self.scip.clone(),
-            rustdoc: self.rustdoc,
-            exclude: self.exclude.clone(),
-        };
+        let config = self.browse.config(self.workspace.clone(), self.output.clone());
         let (output, stats) = rustmax_codebrowser::build(&config)?;
         println!(
             "Wrote {} files and {} directories, {} symbols ({} defined in the workspace).",
@@ -892,25 +951,10 @@ impl CliCmdRmxdoc {
                 }
             }
             None => {
-                rustmax_rustdoc::check_json_toolchain()?;
-                let std_json = if self.std {
-                    rustmax_rustdoc::std_json_files()?
-                } else {
-                    vec![]
-                };
                 let workspace = rmxdoc::workspace()?;
                 let target_dir = &workspace.target_directory;
                 let output = self.output.clone().unwrap_or_else(|| target_dir.join("rmxdoc"));
-
-                let selection = rmxdoc::Selection {
-                    packages: &self.package,
-                    features: &self.features,
-                    all_features: self.all_features,
-                    no_default_features: self.no_default_features,
-                    no_deps: self.no_deps,
-                };
-                let mut json = rmxdoc::generate_json(&selection, &target_dir.join("rmxdoc-json"))?;
-                json.extend(std_json);
+                let json = self.selection.generate_json(target_dir)?;
 
                 println!("Loading {} rustdoc JSON files...", json.len());
                 let doc_set = rustmax_rustdoc::RustDocSet::from_json_files(&json)?
@@ -927,6 +971,76 @@ impl CliCmdRmxdoc {
             }
         }
     }
+}
+
+impl CliCmdRmxdocBrowse {
+    fn run(&self) -> AnyResult<()> {
+        let workspace = rmxdoc::workspace()?;
+        let output = self.output.clone()
+            .unwrap_or_else(|| workspace.target_directory.join("rmxdoc-browse"));
+        let api = output.join("api");
+        let src = output.join("src");
+
+        // The browser's files are walked first, so the docs know which have pages.
+        let browser = rustmax_codebrowser::prepare(&self.browse.config(".".into(), Some(src.clone())))?;
+        let json = self.selection.generate_json(&workspace.target_directory)?;
+
+        println!("Loading {} rustdoc JSON files...", json.len());
+        let doc_set = rustmax_rustdoc::RustDocSet::from_json_files(&json)?
+            .output_dir(api.clone())
+            .source_links(rustmax_rustdoc::SourceLinks {
+                workspace_root: browser.workspace_root().to_path_buf(),
+                base_url: "../src/".to_string(),
+                files: browser.rendered_files(),
+            });
+        let index = doc_set.build_global_index()?;
+        println!("Found {} crates.", doc_set.crates.len());
+        println!("Rendering docs to {}...", api.display());
+        doc_set.render_with_index(&index)?;
+
+        let docs = rustmax_codebrowser::Docs { index: &index, base_url: "../api/".to_string() };
+        let stats = browser.render(Some(&docs))?;
+        println!(
+            "Wrote a browser of {} files, {} symbols ({} defined in the workspace).",
+            stats.files, stats.symbols, stats.workspace_symbols,
+        );
+
+        let crates: Vec<&String> = workspace.member_crates.iter()
+            .filter(|name| doc_set.crates.contains_key(*name))
+            .collect();
+        let index_path = output.join("index.html");
+        std::fs::write(&index_path, rmxdoc_browse_index(&workspace_name(&browser), &crates))
+            .with_context(|| format!("failed to write {}", index_path.display()))?;
+        println!("Done. Open {}", index_path.display());
+        Ok(())
+    }
+}
+
+fn workspace_name(browser: &rustmax_codebrowser::Prepared) -> String {
+    browser.workspace_root().file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "workspace".to_string())
+}
+
+/// The landing page of `rmxdoc-browse` output, linking each crate's docs and the source.
+fn rmxdoc_browse_index(workspace: &str, crates: &[&String]) -> String {
+    let escape = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let mut items = String::new();
+    for name in crates {
+        let name = escape(name);
+        items.push_str(&format!("<li><a href=\"api/{name}/index.html\">{name}</a></li>\n"));
+    }
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <title>{workspace}</title>\n\
+         <link rel=\"stylesheet\" href=\"api/rustmax-themes.css\">\n\
+         <link rel=\"stylesheet\" href=\"api/rustdoc.css\">\n\
+         </head>\n<body>\n<main>\n<h1>{workspace}</h1>\n\
+         <p><a href=\"src/index.html\">Source</a></p>\n\
+         <h2>API docs</h2>\n<ul>\n{items}</ul>\n</main>\n</body>\n</html>\n",
+        workspace = escape(workspace),
+    )
 }
 
 fn render_doc_set(doc_set: &rustmax_rustdoc::RustDocSet, output: &Path) -> AnyResult<()> {

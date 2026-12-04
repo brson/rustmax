@@ -110,7 +110,7 @@ impl ScipSymbol {
     }
 
     /// The descriptors below the crate root.
-    fn path_descriptors(&self) -> &[Descriptor] {
+    pub(crate) fn path_descriptors(&self) -> &[Descriptor] {
         match self.descriptors.first() {
             Some(d) if d.suffix == Suffix::Namespace && d.name == "crate" => &self.descriptors[1..],
             _ => &self.descriptors,

@@ -24,6 +24,7 @@ pub fn render_module(ctx: &RenderContext, tree: &ModuleTree) -> AnyResult<String
     // Build breadcrumbs with URLs.
     // For modules, depth = path.len() (file is at <path>/index.html).
     tera_ctx.insert("breadcrumbs", &super::build_breadcrumbs(&path, path.len()));
+    tera_ctx.insert("source_url", &tree.module_item.as_ref().and_then(|m| ctx.source_url(m.item, path.len())));
 
     // Determine if this is the crate root (path has just the crate name).
     let is_crate_root = path.len() == 1;

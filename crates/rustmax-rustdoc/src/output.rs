@@ -249,6 +249,8 @@ main {
 
 header { margin-bottom: 2rem; }
 
+header .source { font-size: 0.9rem; }
+
 .breadcrumbs {
     font-size: 0.9rem;
     color: #666;
