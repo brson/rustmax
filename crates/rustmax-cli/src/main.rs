@@ -324,6 +324,9 @@ struct CliCmdBrowse {
     /// Add trait and impl navigation from rustdoc JSON. Needs the pinned nightly.
     #[arg(long)]
     rustdoc: bool,
+    /// Leave out files matching a `.gitignore`-style glob, like `*.expected`. Repeatable.
+    #[arg(long, value_name = "GLOB")]
+    exclude: Vec<String>,
 }
 
 #[derive(clap::Args)]
@@ -854,6 +857,7 @@ impl CliCmdBrowse {
             output: self.output.clone(),
             scip: self.scip.clone(),
             rustdoc: self.rustdoc,
+            exclude: self.exclude.clone(),
         };
         let (output, stats) = rustmax_codebrowser::build(&config)?;
         println!(

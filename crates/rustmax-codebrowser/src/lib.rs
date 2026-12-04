@@ -40,6 +40,8 @@ pub struct Config {
     pub scip: Option<PathBuf>,
     /// Add trait and impl relations from rustdoc JSON, which needs the pinned nightly.
     pub rustdoc: bool,
+    /// Files to leave out, as `.gitignore`-style globs relative to the workspace root.
+    pub exclude: Vec<String>,
 }
 
 /// Build the browser site, returning where it was written and what it contains.
@@ -65,7 +67,7 @@ pub fn build(config: &Config) -> AnyResult<(PathBuf, Stats)> {
     }
 
     let excludes = [output.clone(), metadata.target_directory.clone()];
-    let files = files::walk(root, &excludes)?;
+    let files = files::walk(root, &excludes, &config.exclude)?;
 
     eprintln!("Rendering {} files to {}...", files.len(), output.display());
     if output.exists() {
