@@ -22,17 +22,14 @@ pub fn compact_html(html: &str) -> String {
 
 /// The `<pre>` nesting depth at the end of `line`, given the depth at its start.
 fn pre_depth_after(line: &str, mut depth: usize) -> usize {
+    let ends_name = |after: &str| after.starts_with(['>', ' ', '\t', '\n']);
     let mut rest = line;
     while let Some(i) = rest.find('<') {
         rest = &rest[i + 1..];
-        if let Some(after) = rest.strip_prefix("pre") {
-            if after.starts_with(['>', ' ', '\t', '\n']) {
-                depth += 1;
-            }
-        } else if let Some(after) = rest.strip_prefix("/pre") {
-            if after.starts_with(['>', ' ', '\t', '\n']) {
-                depth = depth.saturating_sub(1);
-            }
+        if rest.strip_prefix("pre").is_some_and(ends_name) {
+            depth += 1;
+        } else if rest.strip_prefix("/pre").is_some_and(ends_name) {
+            depth = depth.saturating_sub(1);
         }
     }
     depth
