@@ -418,16 +418,22 @@ fn load_templates() -> AnyResult<Tera> {
 
 /// Map each associated item to the item whose page it is documented on.
 ///
-/// For a method in an impl block that is the type being implemented; for a
-/// trait member it is the trait.
+/// For a method in an impl block that is the type being implemented,
+/// unless it is a blanket impl; for a trait member or blanket impl member it is the trait.
 fn build_assoc_item_parents(krate: &Crate) -> HashMap<Id, Id> {
     let mut parents = HashMap::new();
     for (id, item) in &krate.index {
         match &item.inner {
             ItemEnum::Impl(impl_) => {
-                let Some(type_id) = get_type_id(&impl_.for_) else { continue };
+                // Blanket impl members are documented on the trait's page, not the type's.
+                let parent = if impl_.blanket_impl.is_some() {
+                    impl_.trait_.as_ref().map(|trait_| &trait_.id)
+                } else {
+                    get_type_id(&impl_.for_)
+                };
+                let Some(parent) = parent else { continue };
                 for member_id in &impl_.items {
-                    parents.insert(*member_id, *type_id);
+                    parents.insert(*member_id, *parent);
                 }
             }
             ItemEnum::Trait(trait_) => {
@@ -759,6 +765,65 @@ mod tests {
         assert_eq!(
             url,
             Some("../../mycrate/thread/trait.MyTrait.html#method.do_stuff".to_string()),
+        );
+    }
+
+    /// Blanket impls are listed by header alone; other impls keep their members' docs.
+    #[test]
+    fn blanket_impl_members_are_not_rendered() {
+        const BLANKET_IMPL: u32 = 20;
+        const BLANKET_METHOD: u32 = 21;
+        const DIRECT_IMPL: u32 = 22;
+        const DIRECT_METHOD: u32 = 23;
+
+        let mut krate = test_crate();
+        let for_join_handle = Type::ResolvedPath(Path {
+            path: "JoinHandle".to_string(),
+            id: Id(JH_DEF),
+            args: None,
+        });
+        let impl_of = |method: u32, blanket_impl: Option<Type>| ItemEnum::Impl(Impl {
+            is_unsafe: false,
+            generics: Generics { params: vec![], where_predicates: vec![] },
+            provided_trait_methods: vec![],
+            trait_: Some(Path { path: "MyTrait".to_string(), id: Id(TRAIT_DEF), args: None }),
+            for_: for_join_handle.clone(),
+            items: vec![Id(method)],
+            is_negative: false,
+            is_synthetic: false,
+            blanket_impl,
+        });
+        let documented_fn = |id: u32, docs: &str| {
+            let (id, mut i) = item(id, "do_stuff", Visibility::Default, empty_fn());
+            i.docs = Some(docs.to_string());
+            (id, i)
+        };
+        for (id, i) in [
+            item(BLANKET_IMPL, "", Visibility::Default, impl_of(BLANKET_METHOD, Some(Type::Generic("T".to_string())))),
+            documented_fn(BLANKET_METHOD, "Blanket member docs."),
+            item(DIRECT_IMPL, "", Visibility::Default, impl_of(DIRECT_METHOD, None)),
+            documented_fn(DIRECT_METHOD, "Direct member docs."),
+        ] {
+            krate.index.insert(id, i);
+        }
+
+        let config = test_config();
+        let ctx = RenderContext::new(&krate, &config).unwrap();
+        let (path, _) = ctx.pages.canonical[&Id(JH_DEF)].clone();
+        let renderable = crate::types::RenderableItem {
+            id: &Id(JH_DEF),
+            item: &krate.index[&Id(JH_DEF)],
+            path,
+            html_path: PathBuf::from("mycrate/thread/struct.JoinHandle.html"),
+        };
+        let html = item::render_struct(&ctx, &renderable).unwrap();
+
+        assert!(html.contains("Blanket Implementations"), "{html}");
+        assert!(html.contains("Direct member docs."), "{html}");
+        assert!(!html.contains("Blanket member docs."), "{html}");
+        assert_eq!(
+            ctx.resolve_item_url(&Id(BLANKET_METHOD), 2).as_deref(),
+            Some("../../mycrate/thread/trait.MyTrait.html#method.do_stuff"),
         );
     }
 

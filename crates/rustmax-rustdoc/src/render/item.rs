@@ -430,19 +430,20 @@ fn insert_impls(ctx: &RenderContext, type_id: &Id, depth: usize, tera_ctx: &mut 
 
     for impl_info in ctx.impl_index.type_impls.get(type_id).into_iter().flatten() {
         let impl_ = impl_info.impl_;
-        let block = ImplBlockInfo {
-            header: linked.render_impl_header(impl_),
-            members: collect_impl_members(ctx, &linked, &impl_.items, depth),
-        };
+        let header = linked.render_impl_header(impl_);
+        let members = || collect_impl_members(ctx, &linked, &impl_.items, depth);
 
         if impl_.blanket_impl.is_some() {
-            blanket_impls.push(block);
+            // A blanket impl's members are the same on every type it covers,
+            // and documented on the trait's page, which the header links to.
+            // `yansi`'s `impl<T> Paint for T` alone added 80 KB to each type's page.
+            blanket_impls.push(ImplBlockInfo { header, members: Vec::new() });
         } else if impl_.is_synthetic {
-            auto_impls.push(block);
+            auto_impls.push(ImplBlockInfo { header, members: members() });
         } else if impl_.trait_.is_some() {
-            trait_impls.push(block);
+            trait_impls.push(ImplBlockInfo { header, members: members() });
         } else {
-            inherent.push(block);
+            inherent.push(ImplBlockInfo { header, members: members() });
         }
     }
 
