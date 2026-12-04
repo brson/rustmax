@@ -48,12 +48,26 @@ The rest of this file is the original investigation and design.
   underlying crate, and std items mostly show up under `core` and `alloc`.
 - Symbol data goes to `_rmx/sym/N.js` (256 symbols per shard) and the
   search index to `_rmx/search.js`. They are JS callbacks, not JSON,
-  because `fetch` does not work from `file://` URLs.
+  because `fetch` does not work from `file://` URLs. Empty and null fields
+  are left out. Reference, impl, and implementation lists are
+  `{n: count, f: [[path, line, snippet, line, snippet, ...], ...]}`, holding
+  at most `MAX_LOCATIONS` (100) locations, grouped by file.
 - The highlighter closes and reopens open syntect scopes at each line end,
-  so each line is a self-contained `<span class="rb-line" id="Ln">`.
-- All browser CSS classes are prefixed `rb-`. syntect emits a class per
-  scope atom (`comment line`, `meta function`, `meta path`), so unprefixed
-  names like `.line` or `.meta` restyle highlighted code.
+  so each line is a self-contained `<span id="Ln">`, a direct child of
+  `pre.code > code`. Line numbers are a CSS counter in its `::before`, and
+  `browse.js` turns clicks on them into `#Ln` links.
+- Output size matters: a large workspace's site is hundreds of megabytes.
+  Identifier links carry only `data-s` (symbols) or `data-l` (locals),
+  `class="d"` on definitions and `class="x"` on external symbols, and an
+  `href` only for references to workspace definitions. `browse.js` follows
+  the rest from the symbol data and the page's locals.
+- Highlighting uses the short classes of
+  `rustmax_rustdoc::prune_syntax_classes`, `h0`, `h1`, and so on, one per
+  selector of `rustmax-syntax.css`. The copy written to the site is that
+  stylesheet rewritten to them, by `rustmax_rustdoc::syntax_css`.
+  Browser classes are still prefixed `rb-`.
+- `--exclude GLOB` leaves files out of the site, with `.gitignore` syntax.
+  Files other than Rust over 100 KB are shown as plain text.
 - rust-analyzer's symbol format differs between versions. The rustup
   component (1.97.1) writes crate-root items with no module descriptor and
   the crate root as `crate/`; the 2026 standalone release wrote `lib/`.

@@ -704,7 +704,8 @@ mod tests {
 
         assert!(html.contains(r#"href="../mycrate/struct.MyStruct.html""#), "got: {html}");
         assert!(html.contains(r#"<pre class="highlight""#), "got: {html}");
-        assert!(html.contains(r#"<span class="entity name function">main</span>"#), "got: {html}");
+        let function = crate::prune_syntax_classes(r#"<span class="entity name function rust">main</span>"#);
+        assert!(html.contains(&function), "got: {html}");
     }
 
     #[test]

@@ -84,24 +84,32 @@ pre.code {
     font: var(--code-font);
     tab-size: 4;
 }
-pre.code code { font: inherit; }
-pre.code .rb-line { display: block; min-height: 1.45em; padding-right: 1rem; scroll-margin-top: calc(var(--top-height) + 4rem); }
-pre.code .rb-line:target { background: var(--target-bg); }
-pre.code .rb-ln {
+pre.code code { font: inherit; counter-reset: rb-line; }
+/* Each line is a span with only an id; the number is a counter in its ::before. */
+pre.code > code > span {
+    display: block;
+    min-height: 1.45em;
+    padding-right: 1rem;
+    scroll-margin-top: calc(var(--top-height) + 4rem);
+    counter-increment: rb-line;
+}
+pre.code > code > span:target { background: var(--target-bg); }
+pre.code > code > span::before {
+    content: counter(rb-line);
     display: inline-block;
     width: 6ch;
     margin-right: 1.5ch;
     text-align: right;
     color: var(--rmx-color-border);
     user-select: none;
+    cursor: pointer;
 }
-pre.code .rb-ln::before { content: attr(data-n); }
-pre.code .rb-ln:hover { color: var(--rmx-color-links); text-decoration: none; }
-pre.code a.r, pre.code a.x, pre.code a.d, pre.code a.v { color: inherit; }
-pre.code a.r:hover, pre.code a.x:hover { text-decoration: underline; }
+/* Identifiers: `data-s` for symbols, `data-l` for locals, `.d` for definitions, `.x` for external symbols. */
+pre.code a[data-s], pre.code a[data-l] { color: inherit; cursor: pointer; }
+pre.code a[data-s]:not(.d):hover { text-decoration: underline; }
 pre.code a.x:hover { text-decoration-style: dashed; }
-pre.code a.d { text-decoration: underline dotted var(--rmx-color-border); cursor: pointer; }
-pre.code a.v:hover { text-decoration: none; }
+pre.code a.d { text-decoration: underline dotted var(--rmx-color-border); }
+pre.code a[data-l]:hover { text-decoration: none; }
 pre.code a.hl { background: var(--hl-bg); border-radius: 2px; }
 
 /* Outline */
@@ -217,6 +225,7 @@ table.deps td:first-child { font-family: ui-monospace, monospace; }
 #refs li a:hover { background: var(--target-bg); text-decoration: none; }
 #refs .rb-lnum { flex: none; width: 6ch; text-align: right; color: var(--rmx-color-border); }
 #refs .rb-close { float: right; }
+#refs .rb-more { margin: 0.4rem 0; font-size: 90%; opacity: 0.7; }
 
 /* Summaries */
 

@@ -1,8 +1,7 @@
 //! Syntax highlighting with hyperlinks overlaid on identifiers.
 //!
-//! Output uses syntect's spaced CSS classes, the same as the rest of rustmax,
-//! so `rustmax-syntax.css` applies,
-//! pruned to the classes it styles by [`rustmax_rustdoc::prune_syntax_classes`].
+//! Output uses the short classes of [`rustmax_rustdoc::prune_syntax_classes`],
+//! styled by the rewritten `rustmax-syntax.css` of [`rustmax_rustdoc::syntax_css`].
 //! Each line is rendered as self-contained HTML:
 //! scopes still open at the end of a line are closed and reopened on the next,
 //! so that lines can be wrapped in their own elements for anchoring.
@@ -257,7 +256,8 @@ mod tests {
         let src = "/* one\ntwo */ fn x() {}\n";
         let syntax = h.syntax_for("a.rs", src);
         let lines = h.highlight_lines(src, syntax, &[]).unwrap();
-        assert!(lines[1].starts_with("<span class=\"comment\">two "), "{}", lines[1]);
+        let comment = rustmax_rustdoc::prune_syntax_classes("<span class=\"comment block rust\">x</span>").replace("x</span>", "");
+        assert!(lines[1].starts_with(&format!("{comment}two ")), "{}", lines[1]);
         for html in &lines {
             assert!(balanced(html), "{html}");
         }

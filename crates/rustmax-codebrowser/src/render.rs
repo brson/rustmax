@@ -26,6 +26,13 @@ const SHARD_SIZE: u32 = 256;
 /// The longest reference snippet shown, in bytes.
 const MAX_SNIPPET: usize = 160;
 
+/// The most references, impls, or implementations listed for a symbol.
+///
+/// Common symbols are referenced thousands of times, `Vec` 3,700 times in one workspace,
+/// and each listed reference carries a line of source.
+/// Beyond this only the count is kept.
+const MAX_LOCATIONS: usize = 100;
+
 /// Symbol kinds included in the search index.
 const SEARCHABLE_KINDS: &[&str] = &[
     "Module", "Struct", "Enum", "EnumMember", "Union", "Trait", "TraitMethod", "Function",
@@ -173,7 +180,7 @@ pub fn render(site: &Site) -> AnyResult<Stats> {
     fs::write(assets.join("browse.css"), BROWSE_CSS)?;
     fs::write(assets.join("browse.js"), BROWSE_JS)?;
     fs::write(assets.join("rustmax-themes.css"), rustmax_rustdoc::assets::THEMES_CSS)?;
-    fs::write(assets.join("rustmax-syntax.css"), rustmax_rustdoc::assets::SYNTAX_CSS)?;
+    fs::write(assets.join("rustmax-syntax.css"), rustmax_rustdoc::syntax_css())?;
 
     site.files
         .par_iter()
@@ -315,17 +322,17 @@ impl<'a> Renderer<'a> {
         let syntax = self.highlighter.syntax_for(file.name(), text);
         let lines = self.highlighter.highlight_lines(text, syntax, &links)?;
 
+        // Line numbers are drawn by the stylesheet, and made clickable by the script.
         let mut code = String::new();
         for (i, line) in lines.iter().enumerate() {
-            let n = i + 1;
-            write!(code, "<span class=\"rb-line\" id=\"L{n}\"><a class=\"rb-ln\" href=\"#L{n}\" data-n=\"{n}\"></a>{line}</span>")?;
+            write!(code, "<span id=\"L{}\">{line}</span>", i + 1)?;
         }
 
         let locals: Vec<serde_json::Value> = document
             .map(|d| {
                 d.locals
                     .iter()
-                    .map(|l| json!({ "n": l.name, "sig": l.signature }))
+                    .map(|l| json!({ "n": l.name, "sig": l.signature, "l": l.def_line.map(|line| line + 1) }))
                     .collect()
             })
             .unwrap_or_default();
@@ -358,30 +365,27 @@ impl<'a> Renderer<'a> {
             .occurrences
             .iter()
             .map(|occ| {
+                // Only references to definitions in the workspace have an `href`.
+                // The script opens definitions' reference lists, follows external
+                // references to their docs from the symbol data, and locals to
+                // their definitions from the page's locals,
+                // which keeps the links on every identifier short.
                 let attrs = match occ.target {
                     Target::Global(id) => {
                         let symbol = &symbols[id as usize];
                         if occ.is_def {
-                            format!("class=\"d\" data-s=\"{id}\" href=\"#L{}\"", occ.line + 1)
+                            format!("class=\"d\" data-s=\"{id}\"")
                         } else if let Some(def) = &symbol.def {
                             match self.page_href(root, path, &def.path) {
-                                Some(href) => format!("class=\"r\" data-s=\"{id}\" href=\"{href}#L{}\"", def.line + 1),
-                                None => format!("class=\"r\" data-s=\"{id}\""),
+                                Some(href) => format!("data-s=\"{id}\" href=\"{href}#L{}\"", def.line + 1),
+                                None => format!("data-s=\"{id}\""),
                             }
-                        } else if let Some(scip) = &symbol.scip {
-                            format!("class=\"x\" data-s=\"{id}\" href=\"{}\"", escape(&scip.docs_url()))
                         } else {
                             format!("class=\"x\" data-s=\"{id}\"")
                         }
                     }
-                    Target::Local(local) => {
-                        let def_line = document.locals[local as usize].def_line;
-                        let class = if occ.is_def { "v d" } else { "v" };
-                        match def_line {
-                            Some(line) => format!("class=\"{class}\" data-l=\"{local}\" href=\"#L{}\"", line + 1),
-                            None => format!("class=\"{class}\" data-l=\"{local}\""),
-                        }
-                    }
+                    Target::Local(local) if occ.is_def => format!("class=\"d\" data-l=\"{local}\""),
+                    Target::Local(local) => format!("data-l=\"{local}\""),
                 };
                 Link { line: occ.line, start: occ.start, end: occ.end, attrs }
             })
@@ -574,17 +578,28 @@ impl<'a> Renderer<'a> {
             (None, Some(scip)) => Some(scip.docs_url()),
             _ => None,
         };
-        let locations = |locs: &[Location]| -> Vec<serde_json::Value> {
-            locs.iter()
-                .map(|r| {
-                    let snippet = lines
-                        .get(r.path.as_str())
-                        .and_then(|l| l.get(r.line as usize))
-                        .map(|l| truncate(l.trim(), MAX_SNIPPET))
-                        .unwrap_or("");
-                    json!([r.path, r.line + 1, snippet])
-                })
-                .collect()
+        // `{"n": count, "f": [[path, line, snippet, line, snippet, ...], ...]}`,
+        // with the first `MAX_LOCATIONS` locations grouped by file.
+        let locations = |locs: &[Location]| -> Option<serde_json::Value> {
+            if locs.is_empty() {
+                return None;
+            }
+            let mut files: Vec<Vec<serde_json::Value>> = Vec::new();
+            for r in locs.iter().take(MAX_LOCATIONS) {
+                let snippet = lines
+                    .get(r.path.as_str())
+                    .and_then(|l| l.get(r.line as usize))
+                    .map(|l| truncate(l.trim(), MAX_SNIPPET))
+                    .unwrap_or("");
+                match files.last_mut() {
+                    Some(file) if file[0] == r.path.as_str() => {}
+                    _ => files.push(vec![json!(r.path)]),
+                }
+                let file = files.last_mut().expect("a file was just pushed");
+                file.push(json!(r.line + 1));
+                file.push(json!(snippet));
+            }
+            Some(json!({ "n": locs.len(), "f": files }))
         };
         let implements = symbol.implements.map(|t| {
             let t = &self.site.index.symbols[t as usize];
@@ -593,20 +608,27 @@ impl<'a> Renderer<'a> {
         let package = symbol.scip.as_ref().map(|s| {
             if s.version.contains('/') { s.package.clone() } else { format!("{} {}", s.package, s.version) }
         });
-        Ok(json!({
-            "n": symbol.name,
-            "p": symbol.display_path(),
-            "k": symbol.kind,
-            "pkg": package,
-            "sig": signature,
-            "doc": docs,
-            "def": def,
-            "url": docs_url,
-            "refs": locations(&symbol.refs),
-            "impls": locations(&symbol.impls),
-            "imps": locations(&symbol.implementations),
-            "implements": implements,
-        }))
+        let mut out = serde_json::Map::new();
+        out.insert("p".to_string(), json!(symbol.display_path()));
+        let optional = [
+            ("k", symbol.kind.as_ref().map(|k| json!(k))),
+            ("pkg", package.map(|p| json!(p))),
+            ("sig", signature.map(|s| json!(s))),
+            ("doc", docs.map(|d| json!(d))),
+            ("def", def.map(|d| json!(d))),
+            ("url", docs_url.map(|u| json!(u))),
+            ("refs", locations(&symbol.refs)),
+            ("impls", locations(&symbol.impls)),
+            ("imps", locations(&symbol.implementations)),
+            ("implements", implements),
+        ];
+        // Absent rather than null or empty, which most symbols mostly are.
+        for (key, value) in optional {
+            if let Some(value) = value {
+                out.insert(key.to_string(), value);
+            }
+        }
+        Ok(serde_json::Value::Object(out))
     }
 
     /// The root-relative href of a definition, if its file was rendered.

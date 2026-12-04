@@ -57,21 +57,28 @@
         return '<a href="' + escapeHtml(root + href) + '">' + escapeHtml(text) + '</a>';
     }
 
+    // Symbol data lists locations as `{n: count, f: [[path, line, snippet, line, snippet, ...], ...]}`,
+    // the first of them grouped by file, and is missing the list if there are none.
+    function count(locations) {
+        return locations ? locations.n : 0;
+    }
+
     // A titled list of locations, grouped by file.
     function locationsHtml(title, locations) {
-        if (!locations.length) return '';
-        let html = '<h3 class="rb-section">' + escapeHtml(title) + ' (' + locations.length + ')</h3>';
-        let currentFile = null;
-        for (const [path, line, snippet] of locations) {
-            if (path !== currentFile) {
-                if (currentFile !== null) html += '</ol>';
-                html += '<h4><a href="' + escapeHtml(root + path) + '.html">' + escapeHtml(path) + '</a></h4><ol>';
-                currentFile = path;
+        if (!locations) return '';
+        let html = '<h3 class="rb-section">' + escapeHtml(title) + ' (' + locations.n + ')</h3>';
+        let shown = 0;
+        for (const [path, ...lines] of locations.f) {
+            html += '<h4><a href="' + escapeHtml(root + path) + '.html">' + escapeHtml(path) + '</a></h4><ol>';
+            for (let i = 0; i < lines.length; i += 2) {
+                html += '<li><a href="' + escapeHtml(root + path) + '.html#L' + lines[i] + '">'
+                    + '<span class="rb-lnum">' + lines[i] + '</span><span>' + escapeHtml(lines[i + 1]) + '</span></a></li>';
+                shown++;
             }
-            html += '<li><a href="' + escapeHtml(root + path) + '.html#L' + line + '">'
-                + '<span class="rb-lnum">' + line + '</span><span>' + escapeHtml(snippet) + '</span></a></li>';
+            html += '</ol>';
         }
-        return html + '</ol>';
+        if (shown < locations.n) html += '<p class="rb-more">and ' + (locations.n - shown) + ' more</p>';
+        return html;
     }
 
     function cardHtml(id, s) {
@@ -80,9 +87,9 @@
         if (s.pkg) meta += '<span>' + escapeHtml(s.pkg) + '</span>';
         if (s.def) meta += '<a href="' + escapeHtml(root + s.def) + '">definition</a>';
         if (s.url) meta += '<a href="' + escapeHtml(s.url) + '">docs</a>';
-        meta += '<button data-refs="' + id + '">' + s.refs.length + ' references</button>';
-        if (s.imps.length) meta += '<button data-refs="' + id + '">' + s.imps.length + ' implementations</button>';
-        if (s.impls.length) meta += '<button data-refs="' + id + '">' + s.impls.length + ' impls</button>';
+        meta += '<button data-refs="' + id + '">' + count(s.refs) + ' references</button>';
+        if (s.imps) meta += '<button data-refs="' + id + '">' + count(s.imps) + ' implementations</button>';
+        if (s.impls) meta += '<button data-refs="' + id + '">' + count(s.impls) + ' impls</button>';
         let html = '<div class="rb-meta">' + meta + '</div>';
         if (s.implements) html += '<div class="rb-path">implements ' + linkOrText(s.implements.p, s.implements.def) + '</div>';
         html += '<div class="rb-path">' + escapeHtml(s.p) + '</div>';
@@ -171,7 +178,7 @@
             html += locationsHtml('Implementations', s.imps);
             html += locationsHtml('Impls', s.impls);
             html += locationsHtml('References', s.refs);
-            if (!s.refs.length && !s.imps.length && !s.impls.length) html += '<p>No references.</p>';
+            if (!s.refs && !s.imps && !s.impls) html += '<p>No references.</p>';
             panel.innerHTML = html;
             panel.hidden = false;
             panel.scrollTop = 0;
@@ -183,6 +190,23 @@
         if (def) {
             e.preventDefault();
             showRefs(Number(def.dataset.s));
+            return;
+        }
+        // External references have no href, to keep pages small; their docs URL is in the symbol data.
+        const external = e.target.closest('a.x[data-s]');
+        if (external) {
+            const newTab = e.ctrlKey || e.metaKey;
+            symbol(Number(external.dataset.s)).then(s => {
+                if (!s || !s.url) return;
+                if (newTab) window.open(s.url);
+                else window.location.href = s.url;
+            });
+            return;
+        }
+        const local = e.target.closest('a[data-l]:not(.d)');
+        if (local) {
+            const info = locals[Number(local.dataset.l)];
+            if (info && info.l) window.location.hash = 'L' + info.l;
             return;
         }
         const button = e.target.closest('button[data-refs]');
@@ -268,6 +292,18 @@
             if (link && link.href) window.location.href = link.href;
         } else if (e.key === 'Escape') {
             input.blur();
+        }
+    });
+
+    // Line numbers, drawn by the stylesheet before each line, link to their line.
+
+    document.addEventListener('click', e => {
+        const line = e.target;
+        if (!line.id || !line.parentElement || !line.parentElement.matches('pre.code > code')) return;
+        const number = getComputedStyle(line, '::before');
+        const width = parseFloat(number.width) + parseFloat(number.marginRight);
+        if (e.clientX - line.getBoundingClientRect().left <= width) {
+            window.location.hash = line.id;
         }
     });
 

@@ -16,7 +16,7 @@ pub use types::{ModuleTree, Pages, RenderableItem};
 pub use render::RenderContext;
 pub use output::write_docs;
 pub use compact::compact_html;
-pub use syntax_classes::prune_syntax_classes;
+pub use syntax_classes::{prune_syntax_classes, syntax_css};
 
 /// The `rustdoc-types` version this crate parses, for consumers of [`load_json`].
 pub use rustdoc_types;
@@ -81,7 +81,9 @@ pub mod assets {
     /// Fonts and colors, copied from `www/` at build time.
     pub const THEMES_CSS: &str = include_str!("../assets/rustmax-themes.css");
     /// Colors for syntect's spaced CSS classes, copied from `www/` at build time.
-    pub const SYNTAX_CSS: &str = include_str!("../assets/rustmax-syntax.css");
+    ///
+    /// Pages written here use the short classes of [`crate::syntax_css`] instead.
+    pub(crate) const SYNTAX_CSS: &str = include_str!("../assets/rustmax-syntax.css");
 }
 
 use rayon::prelude::*;

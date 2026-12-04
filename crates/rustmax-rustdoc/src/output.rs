@@ -121,9 +121,9 @@ fn write_css(output_dir: &Path) -> AnyResult<()> {
     fs::write(&path, css)
         .with_context(|| format!("Failed to write CSS to {}", path.display()))?;
 
-    // Copy shared syntax highlighting CSS.
+    // The shared syntax highlighting CSS, rewritten to the short classes code is highlighted with.
     let syntax_path = output_dir.join("rustmax-syntax.css");
-    fs::write(&syntax_path, crate::assets::SYNTAX_CSS)
+    fs::write(&syntax_path, crate::syntax_css())
         .with_context(|| format!("Failed to write syntax CSS to {}", syntax_path.display()))
 }
 
