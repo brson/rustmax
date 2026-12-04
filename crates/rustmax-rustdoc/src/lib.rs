@@ -10,7 +10,7 @@ mod render;
 mod output;
 
 pub use parse::{load_json, load_json_dir, load_json_files};
-pub use types::{ModuleTree, RenderableItem};
+pub use types::{ModuleTree, Pages, RenderableItem};
 pub use render::RenderContext;
 pub use output::write_docs;
 
@@ -156,31 +156,18 @@ impl RustDoc {
     /// Render the documentation to HTML.
     pub fn render(&self) -> AnyResult<()> {
         // Build a local index for intra-doc link resolution.
-        let global_index = self.build_local_index();
+        let global_index = self.build_local_index()?;
         let ctx = render::RenderContext::new_with_index(&self.krate, &self.config, &global_index)?;
         output::write_docs(&ctx)
     }
 
-    /// Build a local item index from this crate's paths.
-    fn build_local_index(&self) -> GlobalItemIndex {
+    /// Build a local item index from this crate's pages.
+    fn build_local_index(&self) -> AnyResult<GlobalItemIndex> {
         let mut index = GlobalItemIndex::default();
-        let crate_name = self.krate.index.get(&self.krate.root)
-            .and_then(|item| item.name.clone())
-            .unwrap_or_default();
-
-        for (_id, summary) in &self.krate.paths {
-            // Only index items from this crate (crate_id 0 means local).
-            if summary.crate_id == 0 {
-                let path = summary.path.join("::");
-                index.items.insert(path.clone(), ItemLocation {
-                    crate_name: crate_name.clone(),
-                    path: summary.path.clone(),
-                    kind: summary.kind,
-                });
-            }
-        }
-
-        index
+        let tree = types::build_module_tree(&self.krate)?;
+        let pages = types::build_pages(&self.krate, &tree);
+        index_pages(&mut index, &tree.name, &self.krate, &pages);
+        Ok(index)
     }
 }
 
@@ -232,7 +219,7 @@ impl RustDocSet {
     /// Render all crates to HTML.
     pub fn render(&self) -> AnyResult<()> {
         // Build global item index for cross-crate linking.
-        let global_index = self.build_global_index();
+        let global_index = self.build_global_index()?;
 
         // Render each crate in parallel.
         self.crates.par_iter().try_for_each(|(crate_name, krate)| {
@@ -248,31 +235,35 @@ impl RustDocSet {
     }
 
     /// Build a global index mapping item paths to their crate and URL.
-    fn build_global_index(&self) -> GlobalItemIndex {
+    fn build_global_index(&self) -> AnyResult<GlobalItemIndex> {
+        let pages = self.crates.par_iter()
+            .map(|(crate_name, krate)| {
+                let tree = types::build_module_tree(krate)?;
+                Ok((crate_name, types::build_pages(krate, &tree)))
+            })
+            .collect::<AnyResult<BTreeMap<_, _>>>()?;
+
         let mut index = GlobalItemIndex::default();
-
         for (crate_name, krate) in &self.crates {
-            // First pass: index canonical paths from krate.paths.
-            for (_id, summary) in &krate.paths {
-                if summary.crate_id == 0 {
-                    let path = summary.path.join("::");
-                    index.items.insert(path.clone(), ItemLocation {
-                        crate_name: crate_name.clone(),
-                        path: summary.path.clone(),
-                        kind: summary.kind,
-                    });
-                }
-            }
-
-            // Second pass: find re-exports and index them.
-            self.index_reexports(krate, crate_name, &mut index);
-
-            // Third pass: index items from doc links.
-            // This catches items re-exported via glob imports (like thiserror::Error).
-            self.index_doc_links(krate, crate_name, &mut index);
+            index_pages(&mut index, crate_name, krate, &pages[crate_name]);
         }
 
-        index
+        // Paths that lead to other crates' items are entered after every crate's pages,
+        // so they can lead to the page the item has in its own crate.
+        let mut entries = Vec::new();
+        for (crate_name, krate) in &self.crates {
+            // Re-exports of other crates' items.
+            self.index_reexports(krate, crate_name, &index, &mut entries);
+
+            // Items from doc links.
+            // This catches items re-exported via glob imports (like thiserror::Error).
+            self.index_doc_links(krate, crate_name, &pages[crate_name], &index, &mut entries);
+        }
+        for (path, location) in entries {
+            index.items.entry(path).or_insert(location);
+        }
+
+        Ok(index)
     }
 
     /// Index items referenced in doc links.
@@ -284,7 +275,9 @@ impl RustDocSet {
         &self,
         krate: &rustdoc_types::Crate,
         crate_name: &str,
-        index: &mut GlobalItemIndex,
+        pages: &Pages,
+        index: &GlobalItemIndex,
+        entries: &mut Vec<(String, ItemLocation)>,
     ) {
         for (_id, item) in &krate.index {
             for (link_text, target_id) in &item.links {
@@ -301,38 +294,33 @@ impl RustDocSet {
                 // Build the full path as it would appear in this crate.
                 let full_path = format!("{}::{}", crate_name, relative_path);
 
-                // For external items (crate_id != 0), use the canonical source path.
-                // This ensures re-exports like rustmax::anyhow::Error link to anyhow/Error,
-                // not rustmax/anyhow/Error (which doesn't exist).
-                let (target_crate, target_path) = if path_info.crate_id != 0 {
-                    // Use the canonical path from the source crate.
-                    let source_crate = path_info.path.first()
-                        .map(|s| s.as_str())
-                        .unwrap_or(crate_name);
-                    (source_crate.to_string(), path_info.path.clone())
+                // External items link to their page in their own crate,
+                // so rustmax::anyhow::Error links to anyhow/Error.
+                // Local items link to their page.
+                let location = if path_info.crate_id != 0 {
+                    let Some(location) = index.items.get(&path_info.path.join("::")) else {
+                        continue;
+                    };
+                    location.clone()
                 } else {
-                    // Local item, use the re-export path.
-                    let mut path = vec![crate_name.to_string()];
-                    path.extend(relative_path.split("::").map(String::from));
-                    (crate_name.to_string(), path)
+                    let Some((path, kind)) = pages.canonical.get(target_id) else {
+                        continue;
+                    };
+                    ItemLocation { crate_name: crate_name.to_string(), path: path.clone(), kind: *kind }
                 };
 
-                // Only insert if not already present (prefer earlier passes).
-                index.items.entry(full_path).or_insert_with(|| ItemLocation {
-                    crate_name: target_crate,
-                    path: target_path,
-                    kind: path_info.kind,
-                });
+                entries.push((full_path, location));
             }
         }
     }
 
-    /// Index re-exports by walking the module tree and finding `use` items.
+    /// Index re-exports of other crates' items.
     fn index_reexports(
         &self,
         krate: &rustdoc_types::Crate,
         crate_name: &str,
-        index: &mut GlobalItemIndex,
+        index: &GlobalItemIndex,
+        entries: &mut Vec<(String, ItemLocation)>,
     ) {
         use rustdoc_types::ItemEnum;
 
@@ -360,65 +348,22 @@ impl RustDocSet {
 
                 let target_id = use_item.id.as_ref().unwrap();
 
-                // Get the kind and canonical path from paths if available.
-                let Some(path_info) = krate.paths.get(target_id) else {
+                // Local items are indexed at their pages by `index_pages`.
+                let Some(path_info) = krate.paths.get(target_id)
+                    .filter(|summary| summary.crate_id != 0)
+                else {
                     continue;
                 };
-                let kind = path_info.kind;
-
-                // Skip if we can't determine a useful kind.
-                if kind == rustdoc_types::ItemKind::Use {
+                // The target's page in its own crate,
+                // which is not rendered if it is not loaded.
+                let Some(location) = index.items.get(&path_info.path.join("::")) else {
                     continue;
-                }
+                };
 
-                // Build the re-export lookup path.
                 if let Some(parent_path) = item_to_parent_path.get(id) {
                     let mut reexport_path = parent_path.clone();
                     reexport_path.push(use_item.name.clone());
-
-                    let path_str = reexport_path.join("::");
-
-                    // For external items (crate_id != 0), use the canonical source path.
-                    // This ensures re-exports link to the source crate's docs.
-                    let (target_crate, target_path) = if path_info.crate_id != 0 {
-                        let source_crate = path_info.path.first()
-                            .map(|s| s.as_str())
-                            .unwrap_or(crate_name);
-                        (source_crate.to_string(), path_info.path.clone())
-                    } else {
-                        (crate_name.to_string(), reexport_path)
-                    };
-
-                    // Only insert if not already present (prefer canonical paths).
-                    index.items.entry(path_str.clone()).or_insert_with(|| ItemLocation {
-                        crate_name: target_crate.clone(),
-                        path: target_path.clone(),
-                        kind,
-                    });
-
-                    // For local re-exports, also update the canonical (definition)
-                    // path entry to point to the re-export location. This ensures
-                    // cross-crate lookups by definition path (e.g.,
-                    // "core::ops::function::FnOnce") resolve to the public re-export
-                    // location (e.g., "core::ops::FnOnce" → core/ops/trait.FnOnce.html).
-                    // Prefer shorter re-export paths to avoid prelude re-exports.
-                    if path_info.crate_id == 0 {
-                        let canonical_path_str = path_info.path.join("::");
-                        if canonical_path_str != path_str {
-                            let new_loc = ItemLocation {
-                                crate_name: target_crate,
-                                path: target_path,
-                                kind,
-                            };
-                            index.items.entry(canonical_path_str)
-                                .and_modify(|existing| {
-                                    if new_loc.path.len() < existing.path.len() {
-                                        *existing = new_loc.clone();
-                                    }
-                                })
-                                .or_insert(new_loc);
-                        }
-                    }
+                    entries.push((reexport_path.join("::"), location.clone()));
                 }
             }
         }
@@ -457,6 +402,57 @@ impl RustDocSet {
                 }
             }
         }
+    }
+}
+
+/// Index a crate's items at their pages.
+///
+/// Each item is entered under its definition path and every path it is presented at,
+/// all leading to its page, so a link by any of them finds it.
+/// Variants are entered under their enum's paths, leading to the enum's page.
+fn index_pages(
+    index: &mut GlobalItemIndex,
+    crate_name: &str,
+    krate: &rustdoc_types::Crate,
+    pages: &Pages,
+) {
+    let location = |(path, kind): &(Vec<String>, rustdoc_types::ItemKind)| ItemLocation {
+        crate_name: crate_name.to_string(),
+        path: path.clone(),
+        kind: *kind,
+    };
+
+    let mut by_definition = HashMap::new();
+    for (id, page) in &pages.canonical {
+        index.items.insert(page.0.join("::"), location(page));
+        if let Some(summary) = krate.paths.get(id) {
+            index.items.insert(summary.path.join("::"), location(page));
+            by_definition.insert(summary.path.as_slice(), page);
+        }
+    }
+    for (path, id) in &pages.aliases {
+        index.items.entry(path.join("::")).or_insert_with(|| location(&pages.canonical[id]));
+    }
+
+    for summary in krate.paths.values() {
+        if summary.crate_id != 0 || summary.kind != rustdoc_types::ItemKind::Variant {
+            continue;
+        }
+        let Some((name, enum_path)) = summary.path.split_last() else {
+            continue;
+        };
+        let Some((enum_page, _)) = by_definition.get(enum_path) else {
+            continue;
+        };
+        let mut path = enum_page.clone();
+        path.push(name.clone());
+        let variant = ItemLocation {
+            crate_name: crate_name.to_string(),
+            path: path.clone(),
+            kind: rustdoc_types::ItemKind::Variant,
+        };
+        index.items.insert(summary.path.join("::"), variant.clone());
+        index.items.entry(path.join("::")).or_insert(variant);
     }
 }
 

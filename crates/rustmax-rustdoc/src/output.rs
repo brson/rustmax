@@ -2,12 +2,12 @@
 
 use rayon::prelude::*;
 use rmx::prelude::*;
-use rustdoc_types::{ItemEnum, ItemKind};
+use rustdoc_types::ItemEnum;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::render::{self, RenderContext, ReexportTarget};
-use crate::types::ModuleTree;
+use crate::render::{self, RenderContext};
+use crate::types::{ModuleTree, RenderableItem};
 
 /// Write all documentation to the output directory.
 pub fn write_docs(ctx: &RenderContext) -> AnyResult<()> {
@@ -29,64 +29,40 @@ pub fn write_docs(ctx: &RenderContext) -> AnyResult<()> {
 }
 
 fn write_module_tree(ctx: &RenderContext, tree: &ModuleTree) -> AnyResult<()> {
-    // Write this module's page.
-    if let Some(ref module_item) = tree.module_item {
-        let html = render::module::render_module(ctx, tree)?;
-        let out_path = ctx.config.output_dir.join(&module_item.html_path);
-
-        if let Some(parent) = out_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
-        fs::write(&out_path, &html)
-            .with_context(|| format!("Failed to write {}", out_path.display()))?;
+    let module_item = tree.module_item.as_ref().expect("modules in the tree have module items");
+    // A module presented at more than one path is written once, at its page.
+    if !ctx.pages.is_canonical(module_item.id, &module_item.path) {
+        return Ok(());
     }
 
-    // Write item pages in parallel.
-    tree.items.par_iter().try_for_each(|item| {
-        write_item(ctx, item)
-    })?;
+    let html = render::module::render_module(ctx, tree)?;
+    write_page(ctx, &module_item.html_path, &html)?;
 
-    // Recurse into submodules in parallel.
-    tree.submodules.par_iter().try_for_each(|submodule| {
-        write_module_tree(ctx, submodule)
-    })
+    tree.items.par_iter().try_for_each(|item| write_item(ctx, item))?;
+    tree.submodules.par_iter().try_for_each(|submodule| write_module_tree(ctx, submodule))
 }
 
-/// Write a single item page.
-fn write_item(ctx: &RenderContext, item: &crate::types::RenderableItem) -> AnyResult<()> {
-    // For re-exports, look up the target item and render it.
-    let (render_item, html_path) = if let ItemEnum::Use(use_item) = &item.item.inner {
-        if use_item.is_glob || use_item.id.is_none() {
-            return Ok(());
-        }
-        let target_id = use_item.id.as_ref().unwrap();
-
-        // Skip page creation only for external crates (they have their own pages).
-        // LocalPublic items may be defined in private modules with no rendered page,
-        // so we always create a page at the re-export location.
-        match ctx.reexport_target(target_id) {
-            ReexportTarget::External { .. } => {
-                return Ok(());
-            }
-            ReexportTarget::LocalPublic { .. } | ReexportTarget::NeedsPage => {
-                // Proceed with page creation at the re-export location.
-            }
-        }
-
-        let Some(target_item) = ctx.krate.index.get(target_id) else {
-            return Ok(());
-        };
-        // Create a renderable item for the target at the re-export path.
-        let target_renderable = crate::types::RenderableItem {
-            id: target_id,
-            item: target_item,
-            path: item.path.clone(),
-            html_path: build_reexport_html_path(&item.path, &target_item.inner),
-        };
-        (target_renderable, build_reexport_html_path(&item.path, &target_item.inner))
-    } else {
-        (item.clone(), item.html_path.clone())
+/// Write an item's page, if this is where the item has it.
+///
+/// A re-export's page documents its target.
+fn write_item(ctx: &RenderContext, item: &RenderableItem) -> AnyResult<()> {
+    let target_id = match &item.item.inner {
+        ItemEnum::Use(use_item) => match &use_item.id {
+            Some(id) => id,
+            None => return Ok(()),
+        },
+        _ => item.id,
+    };
+    if !ctx.pages.is_canonical(target_id, &item.path) {
+        return Ok(());
+    }
+    let (target_id, target_item) = ctx.krate.index.get_key_value(target_id)
+        .expect("items with pages are in the crate");
+    let render_item = RenderableItem {
+        id: target_id,
+        item: target_item,
+        path: item.path.clone(),
+        html_path: item.html_path.clone(),
     };
 
     let html = match &render_item.item.inner {
@@ -98,69 +74,18 @@ fn write_item(ctx: &RenderContext, item: &crate::types::RenderableItem) -> AnyRe
         ItemEnum::TypeAlias(_) => render::item::render_type_alias(ctx, &render_item)?,
         ItemEnum::Constant { .. } | ItemEnum::Static(_) => render::item::render_constant(ctx, &render_item)?,
         ItemEnum::Macro(_) | ItemEnum::ProcMacro(_) => render::item::render_macro(ctx, &render_item)?,
-        _ => return Ok(()),
+        _ => unreachable!("only kinds with pages are canonical"),
     };
+    write_page(ctx, &render_item.html_path, &html)
+}
 
-    let out_path = ctx.config.output_dir.join(&html_path);
-
+fn write_page(ctx: &RenderContext, html_path: &Path, html: &str) -> AnyResult<()> {
+    let out_path = ctx.config.output_dir.join(html_path);
     if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent)?;
     }
-
-    fs::write(&out_path, &html)
+    fs::write(&out_path, html)
         .with_context(|| format!("Failed to write {}", out_path.display()))
-}
-
-/// Build HTML path for a re-exported item.
-fn build_reexport_html_path(path: &[String], inner: &ItemEnum) -> PathBuf {
-    let kind = match inner {
-        ItemEnum::Struct(_) => Some(ItemKind::Struct),
-        ItemEnum::Enum(_) => Some(ItemKind::Enum),
-        ItemEnum::Trait(_) => Some(ItemKind::Trait),
-        ItemEnum::Function(_) => Some(ItemKind::Function),
-        ItemEnum::TypeAlias(_) => Some(ItemKind::TypeAlias),
-        ItemEnum::Constant { .. } => Some(ItemKind::Constant),
-        ItemEnum::Static(_) => Some(ItemKind::Static),
-        ItemEnum::Macro(_) => Some(ItemKind::Macro),
-        ItemEnum::ProcMacro(pm) => Some(match pm.kind {
-            rustdoc_types::MacroKind::Derive => ItemKind::ProcDerive,
-            rustdoc_types::MacroKind::Attr => ItemKind::ProcAttribute,
-            rustdoc_types::MacroKind::Bang => ItemKind::Macro,
-        }),
-        ItemEnum::Union(_) => Some(ItemKind::Union),
-        _ => None,
-    };
-
-    let prefix = match kind {
-        Some(ItemKind::Struct) => "struct.",
-        Some(ItemKind::Enum) => "enum.",
-        Some(ItemKind::Trait) => "trait.",
-        Some(ItemKind::Function) => "fn.",
-        Some(ItemKind::TypeAlias) => "type.",
-        Some(ItemKind::Constant) => "constant.",
-        Some(ItemKind::Static) => "static.",
-        Some(ItemKind::Macro) => "macro.",
-        Some(ItemKind::ProcDerive) => "derive.",
-        Some(ItemKind::ProcAttribute) => "attr.",
-        Some(ItemKind::Union) => "union.",
-        _ => "",
-    };
-
-    if path.is_empty() {
-        return PathBuf::from("index.html");
-    }
-
-    let (dir_parts, name) = path.split_at(path.len() - 1);
-    let mut result = PathBuf::new();
-
-    for part in dir_parts {
-        result.push(part);
-    }
-
-    let filename = format!("{}{}.html", prefix, name[0]);
-    result.push(filename);
-
-    result
 }
 
 /// Write the crate's sidebar tree, and the script that builds it into pages.
@@ -171,7 +96,7 @@ fn write_sidebar(ctx: &RenderContext) -> AnyResult<()> {
     if let Some(parent) = tree_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(&tree_path, render::sidebar::tree_script(&ctx.module_tree))
+    fs::write(&tree_path, render::sidebar::tree_script(&ctx.module_tree, &ctx.pages))
         .with_context(|| format!("Failed to write {}", tree_path.display()))?;
 
     let script_path = output_dir.join("rustdoc-sidebar.js");

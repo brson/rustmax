@@ -9,23 +9,12 @@ pub mod sidebar;
 
 use rmx::prelude::*;
 use rmx::tera::Tera;
-use rustdoc_types::{Crate, Id, ItemEnum, ItemKind, Visibility};
+use rustdoc_types::{Crate, Id, ItemEnum, ItemKind};
 use std::collections::{BTreeMap, HashMap};
 use std::hash::BuildHasher;
-use std::path::PathBuf;
 
 use crate::{RenderConfig, ModuleTree, GlobalItemIndex};
-use crate::types::{build_module_tree, build_impl_index, get_type_id, ImplIndex};
-
-/// Where a re-export target's page exists.
-pub enum ReexportTarget {
-    /// Target has a local public page.
-    LocalPublic { path: Vec<String>, kind: ItemKind },
-    /// Target has a page in an external crate we have docs for.
-    External { path: Vec<String>, kind: ItemKind },
-    /// Target needs its own page (private or external without docs).
-    NeedsPage,
-}
+use crate::types::{build_module_tree, build_impl_index, build_pages, get_type_id, ImplIndex, Pages};
 
 /// Context for rendering documentation.
 pub struct RenderContext<'a> {
@@ -35,8 +24,6 @@ pub struct RenderContext<'a> {
     pub config: &'a RenderConfig,
     /// Template engine.
     pub tera: Tera,
-    /// Map from item ID to its full path.
-    pub id_to_path: HashMap<&'a Id, Vec<String>>,
     /// The module tree.
     pub module_tree: ModuleTree<'a>,
     /// Syntax highlighter.
@@ -47,8 +34,8 @@ pub struct RenderContext<'a> {
     pub global_index: Option<&'a GlobalItemIndex>,
     /// All crates for resolving glob re-exports (optional, for multi-crate mode).
     pub all_crates: Option<&'a BTreeMap<String, Crate>>,
-    /// Map from a re-exported item's ID to the path it is re-exported at.
-    reexport_paths: HashMap<Id, Vec<String>>,
+    /// Where each item in this crate has its page.
+    pub pages: Pages,
     /// Map from an associated item's ID to the ID its page lives on: the
     /// implementing type for an impl member, or the trait itself.
     assoc_item_parents: HashMap<Id, Id>,
@@ -79,11 +66,10 @@ impl<'a> RenderContext<'a> {
         all_crates: impl Into<Option<&'a BTreeMap<String, Crate>>>,
     ) -> AnyResult<Self> {
         let tera = load_templates()?;
-        let id_to_path = build_id_to_path(krate);
         let module_tree = build_module_tree(krate)?;
         let highlighter = highlight::Highlighter::new();
         let impl_index = build_impl_index(krate);
-        let reexport_paths = build_reexport_paths(&module_tree);
+        let pages = build_pages(krate, &module_tree);
         let assoc_item_parents = build_assoc_item_parents(krate);
         let sidebar_tree = sidebar::tree_script_path(&module_tree).display().to_string();
 
@@ -91,13 +77,12 @@ impl<'a> RenderContext<'a> {
             krate,
             config,
             tera,
-            id_to_path,
             module_tree,
             highlighter,
             impl_index,
             global_index: global_index.into(),
             all_crates: all_crates.into(),
-            reexport_paths,
+            pages,
             assoc_item_parents,
             sidebar_tree,
         })
@@ -107,15 +92,6 @@ impl<'a> RenderContext<'a> {
     /// Get the crate name.
     pub fn crate_name(&self) -> &str {
         self.module_tree.name.as_str()
-    }
-
-    /// Resolve an item ID to its HTML path relative to output root.
-    pub fn resolve_path(&self, id: &Id) -> Option<PathBuf> {
-        // First check our computed paths.
-        if let Some(path) = self.id_to_path.get(id) {
-            return Some(path_to_html_file(path));
-        }
-        None
     }
 
     /// Resolve an item ID to a relative URL from a given depth.
@@ -225,12 +201,8 @@ impl<'a> RenderContext<'a> {
             }
 
             if summary.crate_id == 0 {
-                // Local item. Check if it's re-exported to a public-facing location.
-                if let Some(url) = self.find_reexport_url(id, summary.kind, current_depth) {
-                    return Some(url);
-                }
-                // Fall back to definition path.
-                return self.build_item_url(&summary.path, summary.kind, current_depth);
+                // Local items without a page, private ones, are not linked.
+                return self.page_url(id, current_depth);
             } else {
                 // Cross-crate item.
                 return self.resolve_cross_crate_url(
@@ -272,12 +244,7 @@ impl<'a> RenderContext<'a> {
             let enum_id = self.krate.paths.iter()
                 .find(|(_, s)| s.path == enum_path && s.kind == ItemKind::Enum)
                 .map(|(id, _)| id);
-            if let Some(enum_id) = enum_id {
-                self.find_reexport_url(enum_id, ItemKind::Enum, current_depth)
-                    .or_else(|| self.build_item_url(enum_path, ItemKind::Enum, current_depth))?
-            } else {
-                self.build_item_url(enum_path, ItemKind::Enum, current_depth)?
-            }
+            self.page_url(enum_id?, current_depth)?
         } else {
             self.resolve_cross_crate_url(enum_path, ItemKind::Enum, crate_id, current_depth)?
         };
@@ -342,15 +309,10 @@ impl<'a> RenderContext<'a> {
         best.map(|(url, _)| url)
     }
 
-    /// Find a re-export URL for a local item.
-    fn find_reexport_url(
-        &self,
-        target_id: &Id,
-        kind: ItemKind,
-        current_depth: usize,
-    ) -> Option<String> {
-        let path = self.reexport_paths.get(target_id)?;
-        self.build_item_url(path, kind, current_depth)
+    /// The URL of a local item's page, if it has one.
+    pub fn page_url(&self, id: &Id, current_depth: usize) -> Option<String> {
+        let (path, kind) = self.pages.canonical.get(id)?;
+        self.build_item_url(path, *kind, current_depth)
     }
 
     /// Render markdown to HTML.
@@ -403,38 +365,6 @@ impl<'a> RenderContext<'a> {
             pre_resolved_links,
         )
     }
-
-    /// Determine where a re-export target's page exists.
-    pub fn reexport_target(&self, target_id: &Id) -> ReexportTarget {
-        let Some(summary) = self.krate.paths.get(target_id) else {
-            return ReexportTarget::NeedsPage;
-        };
-
-        if summary.crate_id == 0 {
-            // Local item - check if public.
-            if let Some(target) = self.krate.index.get(target_id) {
-                if target.visibility == Visibility::Public {
-                    return ReexportTarget::LocalPublic {
-                        path: summary.path.clone(),
-                        kind: summary.kind,
-                    };
-                }
-            }
-        } else {
-            // External item - check if we have docs for that crate.
-            if let Some(all_crates) = self.all_crates {
-                if let Some(crate_name) = summary.path.first() {
-                    if all_crates.contains_key(crate_name) {
-                        return ReexportTarget::External {
-                            path: summary.path.clone(),
-                            kind: summary.kind,
-                        };
-                    }
-                }
-            }
-        }
-        ReexportTarget::NeedsPage
-    }
 }
 
 /// A breadcrumb navigation entry.
@@ -486,30 +416,6 @@ fn load_templates() -> AnyResult<Tera> {
     Ok(tera)
 }
 
-/// Map each re-exported item to the path it is re-exported at.
-///
-/// An item can be re-exported more than once; the first one reached in a
-/// pre-order walk of the module tree wins, which is the shallowest, earliest
-/// re-export and so the one most likely to be the intended public location.
-fn build_reexport_paths(tree: &ModuleTree) -> HashMap<Id, Vec<String>> {
-    let mut paths = HashMap::new();
-    collect_reexport_paths(tree, &mut paths);
-    paths
-}
-
-fn collect_reexport_paths(tree: &ModuleTree, paths: &mut HashMap<Id, Vec<String>>) {
-    for item in &tree.items {
-        if let ItemEnum::Use(use_item) = &item.item.inner
-            && let Some(target_id) = &use_item.id
-        {
-            paths.entry(*target_id).or_insert_with(|| item.path.clone());
-        }
-    }
-    for sub in &tree.submodules {
-        collect_reexport_paths(sub, paths);
-    }
-}
-
 /// Map each associated item to the item whose page it is documented on.
 ///
 /// For a method in an impl block that is the type being implemented; for a
@@ -533,14 +439,6 @@ fn build_assoc_item_parents(krate: &Crate) -> HashMap<Id, Id> {
         }
     }
     parents
-}
-
-fn build_id_to_path<'a>(krate: &'a Crate) -> HashMap<&'a Id, Vec<String>> {
-    let mut map = HashMap::new();
-    for (id, summary) in &krate.paths {
-        map.insert(id, summary.path.clone());
-    }
-    map
 }
 
 /// The URL of an item's page relative to the docs root, as rustdoc lays them out.
@@ -572,27 +470,11 @@ fn item_url_path(path: &[String], kind: ItemKind) -> Option<String> {
     Some(url)
 }
 
-fn path_to_html_file(path: &[String]) -> PathBuf {
-    if path.is_empty() {
-        return PathBuf::from("index.html");
-    }
-
-    let mut result = PathBuf::new();
-    for (i, part) in path.iter().enumerate() {
-        if i == path.len() - 1 {
-            // Last element is the item name.
-            result.push(format!("{}.html", part));
-        } else {
-            result.push(part);
-        }
-    }
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use rustdoc_types::*;
+    use std::path::PathBuf;
 
     // Numeric IDs for test items.
     const ROOT: u32 = 0;

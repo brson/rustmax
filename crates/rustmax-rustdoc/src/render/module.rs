@@ -5,7 +5,7 @@ use rmx::tera::Context;
 use rustdoc_types::{ItemEnum, ItemKind};
 use std::collections::HashSet;
 
-use super::{RenderContext, ReexportTarget};
+use super::RenderContext;
 use crate::glob::{GlobResolver, Namespace};
 use crate::types::{ModuleTree, item_or_target_kind};
 
@@ -60,15 +60,11 @@ pub fn render_module(ctx: &RenderContext, tree: &ModuleTree) -> AnyResult<String
     let mut macros = Vec::new();
 
     for submodule in &tree.submodules {
+        let module_item = submodule.module_item.as_ref().expect("modules in the tree have module items");
         modules.push(ItemSummary {
             name: submodule.name.clone(),
-            path: submodule.module_item.as_ref()
-                .map(|m| format!("{}{}", path_to_root, m.html_path.display()))
-                .unwrap_or_default(),
-            short_doc: submodule.module_item.as_ref()
-                .and_then(|m| m.item.docs.as_ref())
-                .map(|d| ctx.render_short_doc(d, depth))
-                .unwrap_or_default(),
+            path: ctx.page_url(module_item.id, depth).expect("modules in the tree have pages"),
+            short_doc: short_doc(ctx, module_item.item, depth),
         });
     }
 
@@ -80,29 +76,14 @@ pub fn render_module(ctx: &RenderContext, tree: &ModuleTree) -> AnyResult<String
             }
             let target_id = use_item.id.as_ref().unwrap();
 
-            // Determine link URL.
-            let item_url = match ctx.reexport_target(target_id) {
-                ReexportTarget::External { ref path, kind } => {
-                    // Resolve through global index to get re-export-aware URL,
-                    // falling back to raw path construction.
-                    ctx.resolve_item_url(target_id, depth)
-                        .unwrap_or_else(|| ctx.build_item_url(path, kind, depth).unwrap_or_default())
-                }
-                ReexportTarget::LocalPublic { .. } | ReexportTarget::NeedsPage => {
-                    // Link to re-export's page at re-export location.
-                    format!("{}{}", path_to_root, item.html_path.display())
-                }
-            };
+            let item_url = ctx.resolve_item_url(target_id, depth).unwrap_or_default();
 
             // Try to get target from index first, then fall back to paths.
             if let Some(target_item) = ctx.krate.index.get(target_id) {
-                let target_links = ctx.resolve_item_links(&target_item.links, depth);
                 let summary = ItemSummary {
                     name: use_item.name.clone(),
                     path: item_url,
-                    short_doc: target_item.docs.as_ref()
-                        .map(|d| ctx.render_short_doc_with_item_links(d, depth, &target_links))
-                        .unwrap_or_default(),
+                    short_doc: short_doc(ctx, target_item, depth),
                 };
 
                 // Categorize by target type.
@@ -147,10 +128,8 @@ pub fn render_module(ctx: &RenderContext, tree: &ModuleTree) -> AnyResult<String
         // Non-Use items.
         let summary = ItemSummary {
             name: item.item.name.clone().unwrap_or_default(),
-            path: format!("{}{}", path_to_root, item.html_path.display()),
-            short_doc: item.item.docs.as_ref()
-                .map(|d| ctx.render_short_doc(d, depth))
-                .unwrap_or_default(),
+            path: ctx.page_url(item.id, depth).unwrap_or_default(),
+            short_doc: short_doc(ctx, item.item, depth),
         };
 
         match &item.item.inner {
@@ -292,6 +271,15 @@ pub fn render_module(ctx: &RenderContext, tree: &ModuleTree) -> AnyResult<String
 
     ctx.tera.render("module.html", &tera_ctx)
         .context("Failed to render module template")
+}
+
+/// An item's short doc, with its intra-doc links resolved.
+fn short_doc(ctx: &RenderContext, item: &rustdoc_types::Item, depth: usize) -> String {
+    let Some(docs) = &item.docs else {
+        return String::new();
+    };
+    let links = ctx.resolve_item_links(&item.links, depth);
+    ctx.render_short_doc_with_item_links(docs, depth, &links)
 }
 
 #[derive(serde::Serialize)]

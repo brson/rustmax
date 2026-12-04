@@ -9,7 +9,7 @@
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-use crate::types::ModuleTree;
+use crate::types::{ModuleTree, Pages};
 
 /// The script that builds a page's sidebar from its crate's tree.
 pub const SIDEBAR_JS: &str = include_str!("../../assets/rustdoc-sidebar.js");
@@ -18,8 +18,9 @@ pub const SIDEBAR_JS: &str = include_str!("../../assets/rustdoc-sidebar.js");
 ///
 /// Each module is a `[name, href, path, submodules]` array,
 /// with `href` relative to the output directory and `path` joined by `::`.
-pub fn tree_script(tree: &ModuleTree) -> String {
-    format!("window.rmxSidebarTree = {};\n", tree_node(tree))
+/// Modules presented again under another path appear only at their page.
+pub fn tree_script(tree: &ModuleTree, pages: &Pages) -> String {
+    format!("window.rmxSidebarTree = {};\n", tree_node(tree, pages))
 }
 
 /// Where [`tree_script`] is written, relative to the output directory.
@@ -28,11 +29,16 @@ pub fn tree_script_path(tree: &ModuleTree) -> PathBuf {
     root.html_path.with_file_name("sidebar-tree.js")
 }
 
-fn tree_node(tree: &ModuleTree) -> Value {
-    let (href, path) = match &tree.module_item {
-        Some(m) => (m.html_path.display().to_string(), m.path.join("::")),
-        None => ("index.html".to_string(), String::new()),
-    };
-    let submodules: Vec<Value> = tree.submodules.iter().map(tree_node).collect();
+fn tree_node(tree: &ModuleTree, pages: &Pages) -> Value {
+    let module = tree.module_item.as_ref().expect("modules in the tree have module items");
+    let href = module.html_path.display().to_string();
+    let path = module.path.join("::");
+    let submodules: Vec<Value> = tree.submodules.iter()
+        .filter(|sub| {
+            let m = sub.module_item.as_ref().expect("modules in the tree have module items");
+            pages.is_canonical(m.id, &m.path)
+        })
+        .map(|sub| tree_node(sub, pages))
+        .collect();
     json!([tree.name, href, path, submodules])
 }

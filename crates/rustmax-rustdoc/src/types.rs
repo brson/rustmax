@@ -382,36 +382,160 @@ pub(crate) fn item_or_target_kind(krate: &Crate, item: &Item) -> Option<ItemKind
     }
 }
 
-/// Check if an item should be considered private.
+/// Whether an item is left out of the module tree.
 ///
-/// Modules are never private (they're always navigable).
-/// Re-exports (Use items) check the target item's visibility.
-/// Other items are private if they have `Visibility::Default`.
+/// Anything not `pub` is private, including modules:
+/// their public contents reach the tree through re-exports.
+/// rustdoc JSON marks `pub(crate)` and `pub(in path)` items `Crate` and `Restricted`;
+/// `Default` is a plain private item.
+/// A re-export is private if the `use` is, or if its target is,
+/// unless the target is a module, which a `pub use` may expose.
 fn is_private(item: &Item, krate: &Crate) -> bool {
     use rustdoc_types::Visibility;
 
-    // Modules are always public for navigation purposes.
-    if matches!(item.inner, ItemEnum::Module(_)) {
-        return false;
+    if item.visibility != Visibility::Public {
+        return true;
     }
 
-    // For re-exports, check the target item's visibility.
     if let ItemEnum::Use(use_item) = &item.inner {
-        if let Some(ref target_id) = use_item.id {
-            if let Some(target_item) = krate.index.get(target_id) {
-                // If target is a module, it's public.
-                if matches!(target_item.inner, ItemEnum::Module(_)) {
-                    return false;
-                }
-                // Check target's visibility.
-                return matches!(target_item.visibility, Visibility::Default);
-            }
+        // An unresolved target is in another crate, which only exports public items.
+        let Some(target) = use_item.id.as_ref().and_then(|id| krate.index.get(id)) else {
+            return false;
+        };
+        if matches!(target.inner, ItemEnum::Module(_)) {
+            return false;
         }
-        // If we can't resolve the target, consider it public (it's an external re-export).
-        return false;
+        return target.visibility != Visibility::Public;
     }
 
-    matches!(item.visibility, Visibility::Default)
+    false
+}
+
+/// Where each item gets its one page.
+///
+/// An item can be presented at several paths: re-exported by name,
+/// spliced into more than one module by globs, listed in a prelude.
+/// It gets one page, and listings and links everywhere else point to it.
+/// As with rustdoc, that is the item's definition path if the path is public.
+/// Otherwise it is the shortest public path under the item's own name,
+/// or failing that under a rename, the first in module order among equals.
+#[derive(Debug, Default)]
+pub struct Pages {
+    /// Map from an item's ID to the path and kind of its page.
+    pub canonical: HashMap<Id, (Vec<String>, ItemKind)>,
+    /// Every path an item with a page is presented at, the page's own included.
+    pub aliases: Vec<(Vec<String>, Id)>,
+}
+
+impl Pages {
+    /// Whether the item presented at `path` has its page there.
+    pub fn is_canonical(&self, id: &Id, path: &[String]) -> bool {
+        self.canonical.get(id).is_some_and(|(canonical, _)| canonical == path)
+    }
+}
+
+/// Choose the page for every module and item in the tree.
+///
+/// Modules are chosen first, and items are only taken from modules that get pages,
+/// so a module presented twice does not give its items a page under the copy.
+pub fn build_pages(krate: &Crate, tree: &ModuleTree) -> Pages {
+    let mut candidates: HashMap<Id, Vec<(Vec<String>, ItemKind)>> = HashMap::new();
+    let mut aliases = Vec::new();
+    collect_module_candidates(tree, &mut candidates);
+    let modules = choose_pages(krate, candidates);
+
+    let mut candidates = HashMap::new();
+    collect_item_candidates(krate, tree, &modules, &mut candidates, &mut aliases);
+    let mut canonical = choose_pages(krate, candidates);
+    canonical.extend(modules);
+
+    aliases.retain(|(_, id)| canonical.contains_key(id));
+    Pages { canonical, aliases }
+}
+
+fn collect_module_candidates(
+    tree: &ModuleTree,
+    candidates: &mut HashMap<Id, Vec<(Vec<String>, ItemKind)>>,
+) {
+    let module = tree.module_item.as_ref().expect("modules in the tree have module items");
+    candidates.entry(*module.id).or_default().push((module.path.clone(), ItemKind::Module));
+    for submodule in &tree.submodules {
+        collect_module_candidates(submodule, candidates);
+    }
+}
+
+fn collect_item_candidates(
+    krate: &Crate,
+    tree: &ModuleTree,
+    modules: &HashMap<Id, (Vec<String>, ItemKind)>,
+    candidates: &mut HashMap<Id, Vec<(Vec<String>, ItemKind)>>,
+    aliases: &mut Vec<(Vec<String>, Id)>,
+) {
+    let module = tree.module_item.as_ref().expect("modules in the tree have module items");
+    aliases.push((module.path.clone(), *module.id));
+    let has_page = modules.get(module.id).is_some_and(|(path, _)| *path == module.path);
+
+    for item in &tree.items {
+        let target_id = item_target_id(item);
+        // Re-exports of other crates' items have their pages there.
+        if !krate.index.contains_key(target_id) {
+            continue;
+        }
+        let Some(kind) = item_or_target_kind(krate, item.item).filter(|k| kind_has_page(*k)) else {
+            continue;
+        };
+        aliases.push((item.path.clone(), *target_id));
+        if has_page {
+            candidates.entry(*target_id).or_default().push((item.path.clone(), kind));
+        }
+    }
+    for submodule in &tree.submodules {
+        collect_item_candidates(krate, submodule, modules, candidates, aliases);
+    }
+}
+
+/// Pick each item's page from the paths it is presented at, in module order.
+fn choose_pages(
+    krate: &Crate,
+    candidates: HashMap<Id, Vec<(Vec<String>, ItemKind)>>,
+) -> HashMap<Id, (Vec<String>, ItemKind)> {
+    candidates
+        .into_iter()
+        .map(|(id, paths)| {
+            let definition = krate.paths.get(&id).map(|summary| &summary.path);
+            let name = krate.index.get(&id).and_then(|item| item.name.as_ref());
+            // Lower is better: the definition path,
+            // then a path under the item's own name rather than a rename,
+            // then the shortest.
+            let rank = |path: &Vec<String>| {
+                (Some(path) != definition, path.last() != name, path.len())
+            };
+            let chosen = paths
+                .into_iter()
+                .reduce(|best, next| if rank(&next.0) < rank(&best.0) { next } else { best })
+                .expect("every candidate list is non-empty");
+            (id, chosen)
+        })
+        .collect()
+}
+
+/// Whether items of this kind are documented on a page of their own.
+pub(crate) fn kind_has_page(kind: ItemKind) -> bool {
+    matches!(
+        kind,
+        ItemKind::Module
+            | ItemKind::Struct
+            | ItemKind::Union
+            | ItemKind::Enum
+            | ItemKind::Trait
+            | ItemKind::Function
+            | ItemKind::TypeAlias
+            | ItemKind::Constant
+            | ItemKind::Static
+            | ItemKind::Macro
+            | ItemKind::ProcDerive
+            | ItemKind::ProcAttribute
+    )
 }
 
 /// Information about an impl block.
@@ -586,7 +710,7 @@ mod tests {
             PathBuf::from("mycrate/sidebar-tree.js"),
         );
         assert_eq!(
-            crate::render::sidebar::tree_script(&tree),
+            crate::render::sidebar::tree_script(&tree, &build_pages(&krate, &tree)),
             concat!(
                 r#"window.rmxSidebarTree = ["mycrate","mycrate/index.html","mycrate",["#,
                 r#"["outer","mycrate/outer/index.html","mycrate::outer",["#,
@@ -815,5 +939,96 @@ mod tests {
         let inner = &tree.submodules[0];
         assert!(inner.submodules.is_empty());
         assert!(inner.items.is_empty());
+    }
+
+    fn named_use(name: &str, target: u32) -> ItemEnum {
+        ItemEnum::Use(Use {
+            source: name.to_string(),
+            name: name.to_string(),
+            id: Some(Id(target)),
+            is_glob: false,
+        })
+    }
+
+    fn page(pages: &Pages, id: u32) -> Vec<String> {
+        pages.canonical[&Id(id)].0.clone()
+    }
+
+    /// The `core::arch` shape: a private module's items reach two public modules
+    /// by globs. The private module is left out, and the item gets one page,
+    /// at the first public module in order.
+    #[test]
+    fn globbed_item_gets_one_page() {
+        let mut krate = empty_crate(0);
+        let (id, mut i) = item(1, "imp", module(false, vec![4]));
+        i.visibility = Visibility::Crate;
+        krate.index.insert(id, i);
+        for (id, i) in [
+            item(0, "mycrate", module(true, vec![1, 2, 3])),
+            item(2, "x86_64", module(false, vec![5])),
+            item(3, "x86", module(false, vec![6])),
+            item(4, "add", empty_fn()),
+            item(5, "imp", glob("crate::imp", 1)),
+            item(6, "imp", glob("crate::imp", 1)),
+        ] {
+            krate.index.insert(id, i);
+        }
+        krate.paths.insert(Id(4), ItemSummary {
+            crate_id: 0,
+            path: vec!["mycrate".into(), "imp".into(), "add".into()],
+            kind: ItemKind::Function,
+        });
+
+        let tree = build_module_tree(&krate).unwrap();
+        let pages = build_pages(&krate, &tree);
+
+        let names: Vec<&str> = tree.submodules.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["x86", "x86_64"]);
+        assert_eq!(page(&pages, 4), ["mycrate", "x86", "add"]);
+        assert!(pages.aliases.contains(&(vec!["mycrate".into(), "x86_64".into(), "add".into()], Id(4))));
+    }
+
+    /// A public definition path is the page, even when a shorter re-export exists.
+    #[test]
+    fn public_definition_path_is_the_page() {
+        let mut krate = empty_crate(0);
+        for (id, i) in [
+            item(0, "mycrate", module(true, vec![1, 2])),
+            item(1, "types", module(false, vec![3])),
+            item(2, "Thing", named_use("Thing", 3)),
+            item(3, "Thing", empty_struct()),
+        ] {
+            krate.index.insert(id, i);
+        }
+        krate.paths.insert(Id(3), ItemSummary {
+            crate_id: 0,
+            path: vec!["mycrate".into(), "types".into(), "Thing".into()],
+            kind: ItemKind::Struct,
+        });
+
+        let tree = build_module_tree(&krate).unwrap();
+        let pages = build_pages(&krate, &tree);
+
+        assert_eq!(page(&pages, 3), ["mycrate", "types", "Thing"]);
+    }
+
+    /// An item also re-exported under another name has its page under its own name.
+    #[test]
+    fn renamed_reexport_is_not_the_page() {
+        let mut krate = empty_crate(0);
+        for (id, i) in [
+            item(0, "mycrate", module(true, vec![1, 2])),
+            item(1, "i16_add", empty_fn()),
+            item(2, "u16_add", named_use("u16_add", 1)),
+        ] {
+            krate.index.insert(id, i);
+        }
+        // The re-export has no name of its own, so it sorts before the function.
+        krate.index.get_mut(&Id(2)).unwrap().name = None;
+
+        let tree = build_module_tree(&krate).unwrap();
+        let pages = build_pages(&krate, &tree);
+
+        assert_eq!(page(&pages, 1), ["mycrate", "i16_add"]);
     }
 }
