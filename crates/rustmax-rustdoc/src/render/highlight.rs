@@ -16,6 +16,8 @@ impl Highlighter {
     }
 
     /// Highlight code with the given language, returning HTML with CSS classes.
+    ///
+    /// Only the classes `rustmax-syntax.css` styles are kept.
     pub fn highlight(&self, code: &str, lang: &str) -> String {
         let syntax = self.syntax_set
             .find_syntax_by_token(lang)
@@ -32,7 +34,7 @@ impl Highlighter {
             let _ = generator.parse_html_for_line_which_includes_newline(line);
         }
 
-        generator.finalize()
+        crate::prune_syntax_classes(&generator.finalize())
     }
 }
 

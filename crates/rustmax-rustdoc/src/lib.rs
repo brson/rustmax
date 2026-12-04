@@ -9,12 +9,14 @@ mod types;
 mod render;
 mod output;
 mod compact;
+mod syntax_classes;
 
 pub use parse::{load_json, load_json_dir, load_json_files};
 pub use types::{ModuleTree, Pages, RenderableItem};
 pub use render::RenderContext;
 pub use output::write_docs;
 pub use compact::compact_html;
+pub use syntax_classes::prune_syntax_classes;
 
 /// The `rustdoc-types` version this crate parses, for consumers of [`load_json`].
 pub use rustdoc_types;

@@ -704,7 +704,7 @@ mod tests {
 
         assert!(html.contains(r#"href="../mycrate/struct.MyStruct.html""#), "got: {html}");
         assert!(html.contains(r#"<pre class="highlight""#), "got: {html}");
-        assert!(html.contains(r#"<span class="source rust">"#), "got: {html}");
+        assert!(html.contains(r#"<span class="entity name function">main</span>"#), "got: {html}");
     }
 
     #[test]
