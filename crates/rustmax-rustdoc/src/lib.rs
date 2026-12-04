@@ -8,11 +8,13 @@ mod glob;
 mod types;
 mod render;
 mod output;
+mod compact;
 
 pub use parse::{load_json, load_json_dir, load_json_files};
 pub use types::{ModuleTree, Pages, RenderableItem};
 pub use render::RenderContext;
 pub use output::write_docs;
+pub use compact::compact_html;
 
 /// The `rustdoc-types` version this crate parses, for consumers of [`load_json`].
 pub use rustdoc_types;
@@ -422,11 +424,15 @@ fn index_pages(
         kind: *kind,
     };
 
+    // Entered in order, so where items share a path the same one wins every run.
+    let mut canonical: Vec<_> = pages.canonical.iter().collect();
+    canonical.sort_by(|(a_id, (a_path, _)), (b_id, (b_path, _))| (a_path, a_id).cmp(&(b_path, b_id)));
+
     let mut by_definition = HashMap::new();
-    for (id, page) in &pages.canonical {
-        index.items.insert(page.0.join("::"), location(page));
+    for (id, page) in canonical {
+        insert_location(index, page.0.join("::"), location(page));
         if let Some(summary) = krate.paths.get(id) {
-            index.items.insert(summary.path.join("::"), location(page));
+            insert_location(index, summary.path.join("::"), location(page));
             by_definition.insert(summary.path.as_slice(), page);
         }
     }
@@ -454,6 +460,24 @@ fn index_pages(
         index.items.insert(summary.path.join("::"), variant.clone());
         index.items.entry(path.join("::")).or_insert(variant);
     }
+}
+
+/// Enter a page's location, unless the path already leads to an item it should not displace.
+///
+/// The index is keyed by path alone, but a path can name items in different namespaces:
+/// `core::clone::Clone` is a trait and a derive macro.
+/// Links are far more often to the trait, so macros give way to other items,
+/// and otherwise the first item entered keeps the path.
+fn insert_location(index: &mut GlobalItemIndex, path: String, location: ItemLocation) {
+    use rustdoc_types::ItemKind;
+    let is_macro = |kind| matches!(kind, ItemKind::Macro | ItemKind::ProcDerive | ItemKind::ProcAttribute);
+    index.items.entry(path)
+        .and_modify(|existing| {
+            if is_macro(existing.kind) && !is_macro(location.kind) {
+                *existing = location.clone();
+            }
+        })
+        .or_insert(location);
 }
 
 /// Global index of items across all crates.

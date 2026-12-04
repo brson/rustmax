@@ -84,7 +84,7 @@ fn write_page(ctx: &RenderContext, html_path: &Path, html: &str) -> AnyResult<()
     if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(&out_path, html)
+    fs::write(&out_path, crate::compact::compact_html(html))
         .with_context(|| format!("Failed to write {}", out_path.display()))
 }
 
@@ -99,9 +99,14 @@ fn write_sidebar(ctx: &RenderContext) -> AnyResult<()> {
     fs::write(&tree_path, render::sidebar::tree_script(&ctx.module_tree, &ctx.pages))
         .with_context(|| format!("Failed to write {}", tree_path.display()))?;
 
-    let script_path = output_dir.join("rustdoc-sidebar.js");
-    fs::write(&script_path, render::sidebar::SIDEBAR_JS)
-        .with_context(|| format!("Failed to write {}", script_path.display()))
+    for (name, script) in [
+        ("rustdoc-sidebar.js", render::sidebar::SIDEBAR_JS),
+        ("rustdoc-nav.js", render::sidebar::NAV_JS),
+    ] {
+        let path = output_dir.join(name);
+        fs::write(&path, script).with_context(|| format!("Failed to write {}", path.display()))?;
+    }
+    Ok(())
 }
 
 fn write_css(output_dir: &Path) -> AnyResult<()> {

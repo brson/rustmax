@@ -302,7 +302,7 @@ impl<'a> Renderer<'a> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        fs::write(&path, html).with_context(|| format!("failed to write {}", path.display()))
+        fs::write(&path, rustmax_rustdoc::compact_html(html)).with_context(|| format!("failed to write {}", path.display()))
     }
 
     fn write_source_page(&self, file: &SourceFile) -> AnyResult<()> {

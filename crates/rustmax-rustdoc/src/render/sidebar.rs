@@ -14,6 +14,9 @@ use crate::types::{ModuleTree, Pages};
 /// The script that builds a page's sidebar from its crate's tree.
 pub const SIDEBAR_JS: &str = include_str!("../../assets/rustdoc-sidebar.js");
 
+/// The script that collapses and expands the sidebar.
+pub const NAV_JS: &str = include_str!("../../assets/rustdoc-nav.js");
+
 /// The crate's module tree as a script defining `rmxSidebarTree`.
 ///
 /// Each module is a `[name, href, path, submodules]` array,
