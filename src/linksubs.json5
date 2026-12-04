@@ -156,11 +156,11 @@
 
     // chrono
     "crate::chrono::NaiveDate":
-    "api/chrono/naive/struct.NaiveDate.html",
+    "api/chrono/struct.NaiveDate.html",
     "crate::chrono::NaiveTime":
-    "api/chrono/naive/struct.NaiveTime.html",
+    "api/chrono/struct.NaiveTime.html",
     "crate::chrono::NaiveDateTime":
-    "api/chrono/naive/struct.NaiveDateTime.html",
+    "api/chrono/struct.NaiveDateTime.html",
     "crate::chrono::DateTime":
     "api/chrono/struct.DateTime.html",
     "crate::chrono::TimeZone":
@@ -368,7 +368,7 @@
     "crate::base64::decode":
     "api/base64/fn.decode.html",
     "crate::base64::Engine":
-    "api/base64/trait.Engine.html",
+    "api/base64/engine/trait.Engine.html",
 
     // serde_json
     "crate::serde_json::to_string":
@@ -432,7 +432,7 @@
     "crate::indicatif::MultiProgress":
     "api/indicatif/struct.MultiProgress.html",
     "crate::indicatif::ProgressStyle":
-    "api/indicatif/struct.ProgressStyle.html",
+    "api/indicatif/style/struct.ProgressStyle.html",
 
     // notify
     "crate::notify::recommended_watcher":
@@ -522,7 +522,7 @@
 
     // proptest
     "crate::proptest::strategy::Strategy":
-    "api/proptest/prelude/trait.Strategy.html",
+    "api/proptest/strategy/trait.Strategy.html",
     "crate::proptest::proptest":
     "api/proptest/macro.proptest.html",
     "crate::proptest::prop_assert":
@@ -777,11 +777,11 @@
 
     // zip
     "crate::zip::ZipArchive":
-    "api/zip/read/struct.ZipArchive.html",
+    "api/zip/struct.ZipArchive.html",
     "crate::zip::ZipWriter":
-    "api/zip/write/struct.ZipWriter.html",
+    "api/zip/struct.ZipWriter.html",
     "crate::zip::ZipArchive::new":
-    "api/zip/read/struct.ZipArchive.html#method.new",
+    "api/zip/struct.ZipArchive.html#method.new",
 
     // cfg-if
     "crate::cfg_if::cfg_if":

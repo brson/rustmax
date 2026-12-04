@@ -416,9 +416,14 @@ fn is_private(item: &Item, krate: &Crate) -> bool {
 /// An item can be presented at several paths: re-exported by name,
 /// spliced into more than one module by globs, listed in a prelude.
 /// It gets one page, and listings and links everywhere else point to it.
-/// As with rustdoc, that is the item's definition path if the path is public.
-/// Otherwise it is the shortest public path under the item's own name,
-/// or failing that under a rename, the first in module order among equals.
+/// The page goes where rustdoc's markers and conventions put the item's docs,
+/// in this order of preference:
+///
+/// - not a `#[doc(no_inline)]` re-export, nor in a prelude;
+/// - a `#[doc(inline)]` re-export, such as `serde_json::Value`;
+/// - the item's definition path, if public;
+/// - a path under the item's own name rather than a rename;
+/// - the shortest path, then the first in module order.
 #[derive(Debug, Default)]
 pub struct Pages {
     /// Map from an item's ID to the path and kind of its page.
@@ -439,7 +444,7 @@ impl Pages {
 /// Modules are chosen first, and items are only taken from modules that get pages,
 /// so a module presented twice does not give its items a page under the copy.
 pub fn build_pages(krate: &Crate, tree: &ModuleTree) -> Pages {
-    let mut candidates: HashMap<Id, Vec<(Vec<String>, ItemKind)>> = HashMap::new();
+    let mut candidates: HashMap<Id, Vec<Candidate>> = HashMap::new();
     let mut aliases = Vec::new();
     collect_module_candidates(tree, &mut candidates);
     let modules = choose_pages(krate, candidates);
@@ -453,12 +458,33 @@ pub fn build_pages(krate: &Crate, tree: &ModuleTree) -> Pages {
     Pages { canonical, aliases }
 }
 
+/// A path an item is presented at, which might be its page.
+struct Candidate {
+    path: Vec<String>,
+    kind: ItemKind,
+    /// The `#[doc(inline)]` or `#[doc(no_inline)]` on the re-export presenting it here.
+    inline: Option<bool>,
+}
+
+/// Whether a re-export is marked `#[doc(inline)]`, `#[doc(no_inline)]`, or neither.
+fn doc_inline(item: &Item) -> Option<bool> {
+    item.attrs.iter().find_map(|attr| match attr {
+        rustdoc_types::Attribute::Other(attr) if attr == "#[doc(inline)]" => Some(true),
+        rustdoc_types::Attribute::Other(attr) if attr == "#[doc(no_inline)]" => Some(false),
+        _ => None,
+    })
+}
+
 fn collect_module_candidates(
     tree: &ModuleTree,
-    candidates: &mut HashMap<Id, Vec<(Vec<String>, ItemKind)>>,
+    candidates: &mut HashMap<Id, Vec<Candidate>>,
 ) {
     let module = tree.module_item.as_ref().expect("modules in the tree have module items");
-    candidates.entry(*module.id).or_default().push((module.path.clone(), ItemKind::Module));
+    candidates.entry(*module.id).or_default().push(Candidate {
+        path: module.path.clone(),
+        kind: ItemKind::Module,
+        inline: None,
+    });
     for submodule in &tree.submodules {
         collect_module_candidates(submodule, candidates);
     }
@@ -468,7 +494,7 @@ fn collect_item_candidates(
     krate: &Crate,
     tree: &ModuleTree,
     modules: &HashMap<Id, (Vec<String>, ItemKind)>,
-    candidates: &mut HashMap<Id, Vec<(Vec<String>, ItemKind)>>,
+    candidates: &mut HashMap<Id, Vec<Candidate>>,
     aliases: &mut Vec<(Vec<String>, Id)>,
 ) {
     let module = tree.module_item.as_ref().expect("modules in the tree have module items");
@@ -486,7 +512,15 @@ fn collect_item_candidates(
         };
         aliases.push((item.path.clone(), *target_id));
         if has_page {
-            candidates.entry(*target_id).or_default().push((item.path.clone(), kind));
+            let inline = match &item.item.inner {
+                ItemEnum::Use(_) => doc_inline(item.item),
+                _ => None,
+            };
+            candidates.entry(*target_id).or_default().push(Candidate {
+                path: item.path.clone(),
+                kind,
+                inline,
+            });
         }
     }
     for submodule in &tree.submodules {
@@ -495,26 +529,33 @@ fn collect_item_candidates(
 }
 
 /// Pick each item's page from the paths it is presented at, in module order.
+///
+/// See [`Pages`] for the order of preference.
 fn choose_pages(
     krate: &Crate,
-    candidates: HashMap<Id, Vec<(Vec<String>, ItemKind)>>,
+    candidates: HashMap<Id, Vec<Candidate>>,
 ) -> HashMap<Id, (Vec<String>, ItemKind)> {
     candidates
         .into_iter()
-        .map(|(id, paths)| {
+        .map(|(id, candidates)| {
             let definition = krate.paths.get(&id).map(|summary| &summary.path);
             let name = krate.index.get(&id).and_then(|item| item.name.as_ref());
-            // Lower is better: the definition path,
-            // then a path under the item's own name rather than a rename,
-            // then the shortest.
-            let rank = |path: &Vec<String>| {
-                (Some(path) != definition, path.last() != name, path.len())
+            // Lower is better.
+            let rank = |c: &Candidate| {
+                let avoided = c.inline == Some(false) || c.path.iter().any(|segment| segment == "prelude");
+                (
+                    avoided,
+                    c.inline != Some(true),
+                    Some(&c.path) != definition,
+                    c.path.last() != name,
+                    c.path.len(),
+                )
             };
-            let chosen = paths
+            let chosen = candidates
                 .into_iter()
-                .reduce(|best, next| if rank(&next.0) < rank(&best.0) { next } else { best })
+                .reduce(|best, next| if rank(&next) < rank(&best) { next } else { best })
                 .expect("every candidate list is non-empty");
-            (id, chosen)
+            (id, (chosen.path, chosen.kind))
         })
         .collect()
 }
@@ -1030,5 +1071,62 @@ mod tests {
         let pages = build_pages(&krate, &tree);
 
         assert_eq!(page(&pages, 1), ["mycrate", "i16_add"]);
+    }
+
+    /// A `#[doc(inline)]` re-export is the page, even over a public definition path,
+    /// the `serde_json::Value` shape.
+    #[test]
+    fn inline_reexport_is_the_page() {
+        let mut krate = empty_crate(0);
+        for (id, i) in [
+            item(0, "mycrate", module(true, vec![1, 2])),
+            item(1, "value", module(false, vec![3])),
+            item(2, "Value", named_use("Value", 3)),
+            item(3, "Value", empty_struct()),
+        ] {
+            krate.index.insert(id, i);
+        }
+        krate.index.get_mut(&Id(2)).unwrap().attrs = vec![Attribute::Other("#[doc(inline)]".into())];
+        krate.paths.insert(Id(3), ItemSummary {
+            crate_id: 0,
+            path: vec!["mycrate".into(), "value".into(), "Value".into()],
+            kind: ItemKind::Struct,
+        });
+
+        let tree = build_module_tree(&krate).unwrap();
+        let pages = build_pages(&krate, &tree);
+
+        assert_eq!(page(&pages, 3), ["mycrate", "Value"]);
+    }
+
+    /// Preludes and `#[doc(no_inline)]` re-exports are not the page,
+    /// even when they come first or are shorter.
+    #[test]
+    fn prelude_and_no_inline_reexports_are_not_the_page() {
+        let mut krate = empty_crate(0);
+        let (id, mut i) = item(1, "imp", module(false, vec![10, 11]));
+        i.visibility = Visibility::Crate;
+        krate.index.insert(id, i);
+        for (id, i) in [
+            item(0, "mycrate", module(true, vec![1, 2, 3, 4, 5])),
+            item(2, "prelude", module(false, vec![6])),
+            item(3, "rngs", module(false, vec![7, 8])),
+            item(4, "Thing", named_use("Thing", 11)),
+            item(5, "a", module(false, vec![])),
+            item(6, "Rng", named_use("Rng", 10)),
+            item(7, "Rng", named_use("Rng", 10)),
+            item(8, "Thing", named_use("Thing", 11)),
+            item(10, "Rng", empty_struct()),
+            item(11, "Thing", empty_struct()),
+        ] {
+            krate.index.insert(id, i);
+        }
+        krate.index.get_mut(&Id(4)).unwrap().attrs = vec![Attribute::Other("#[doc(no_inline)]".into())];
+
+        let tree = build_module_tree(&krate).unwrap();
+        let pages = build_pages(&krate, &tree);
+
+        assert_eq!(page(&pages, 10), ["mycrate", "rngs", "Rng"]);
+        assert_eq!(page(&pages, 11), ["mycrate", "rngs", "Thing"]);
     }
 }
