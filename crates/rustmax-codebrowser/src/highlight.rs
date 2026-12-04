@@ -11,6 +11,14 @@ use rmx::prelude::*;
 use std::fmt::Write;
 use syntect::parsing::{BasicScopeStackOp, ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
+/// The largest file other than Rust that is highlighted, in bytes.
+///
+/// Highlighted markup is several times the size of the text, and more for
+/// HTML: a 330 KB page saved in the workspace became 4.5 MB.
+/// Large files of other languages are mostly data and fetched documents,
+/// where highlighting is worth little.
+pub const MAX_HIGHLIGHTED_SIZE: usize = 100 * 1024;
+
 pub struct Highlighter {
     syntax_set: SyntaxSet,
 }
@@ -30,13 +38,19 @@ impl Highlighter {
     }
 
     /// Pick a syntax by file name, then by first line, falling back to plain text.
+    ///
+    /// Files other than Rust over [`MAX_HIGHLIGHTED_SIZE`] are plain text.
     pub fn syntax_for(&self, file_name: &str, text: &str) -> &SyntaxReference {
         let ss = &self.syntax_set;
         let ext = file_name.rsplit_once('.').map(|(_, e)| e).unwrap_or(file_name);
-        ss.find_syntax_by_extension(ext)
+        let syntax = ss.find_syntax_by_extension(ext)
             .or_else(|| ss.find_syntax_by_extension(file_name))
             .or_else(|| ss.find_syntax_by_first_line(text.lines().next().unwrap_or("")))
-            .unwrap_or_else(|| ss.find_syntax_plain_text())
+            .unwrap_or_else(|| ss.find_syntax_plain_text());
+        if syntax.name != "Rust" && text.len() > MAX_HIGHLIGHTED_SIZE {
+            return ss.find_syntax_plain_text();
+        }
+        syntax
     }
 
     /// Highlight a whole file into one HTML string per line.
@@ -224,6 +238,17 @@ mod tests {
         }
         assert!(lines[0].contains("<a href=\"#x\">main</a>"), "{}", lines[0]);
         assert!(text_of(&lines[1]).contains("foo"));
+    }
+
+    #[test]
+    fn large_files_other_than_rust_are_plain_text() {
+        let h = Highlighter::new();
+        let small = "<p>x</p>\n";
+        let large = small.repeat(MAX_HIGHLIGHTED_SIZE / small.len() + 1);
+        assert_eq!(h.syntax_for("a.html", small).name, "HTML");
+        assert_eq!(h.syntax_for("a.html", &large).name, "Plain Text");
+        let large_rust = "fn x() {}\n".repeat(MAX_HIGHLIGHTED_SIZE / 10 + 1);
+        assert_eq!(h.syntax_for("a.rs", &large_rust).name, "Rust");
     }
 
     #[test]
