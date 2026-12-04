@@ -358,7 +358,7 @@ fn cmd_check(path: PathBuf) -> Result<()> {
 }
 
 fn cmd_new(title: String, path: PathBuf) -> Result<()> {
-    use rmx::jiff::Zoned;
+    use rmx::jiff::ZonedDateTime;
     use rmx::termcolor::{ColorChoice, StandardStream, WriteColor, ColorSpec, Color};
     use std::io::Write;
 
@@ -383,7 +383,7 @@ fn cmd_new(title: String, path: PathBuf) -> Result<()> {
         return Err(Error::document(&filepath, "file already exists"));
     }
 
-    let now = Zoned::now();
+    let now = ZonedDateTime::now();
     let date = now.strftime("%Y-%m-%d").to_string();
 
     let content = format!(

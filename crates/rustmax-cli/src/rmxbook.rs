@@ -654,10 +654,10 @@ fn markdown_to_html(markdown: &str, ctx: &PageContext<'_>) -> String {
     if let Some((spec, path_to_root)) = ctx.spec {
         options.parse.broken_link_callback = Some(Arc::new(
             move |link: comrak::options::BrokenLinkReference<'_>| {
-                Some(comrak::ResolvedReference {
-                    url: spec.rule_link(path_to_root, link.original)?,
-                    title: link.original.to_string(),
-                })
+                Some(comrak::ResolvedReference::new(
+                    spec.rule_link(path_to_root, link.original)?,
+                    link.original,
+                ))
             },
         ));
     }

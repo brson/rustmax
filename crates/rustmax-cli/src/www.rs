@@ -352,12 +352,8 @@ fn render_example(
 
         // Use comrak with syntax highlighting.
         let adapter = HighlightAdapter { highlighter };
-        let plugins = comrak::options::Plugins {
-            render: comrak::options::RenderPlugins {
-                codefence_syntax_highlighter: Some(&adapter),
-                ..Default::default()
-            },
-        };
+        let mut plugins = comrak::options::Plugins::default();
+        plugins.render.codefence_syntax_highlighter = Some(&adapter);
         let html = comrak::markdown_to_html_with_plugins(&md, &Default::default(), &plugins);
         Some(html)
     } else {

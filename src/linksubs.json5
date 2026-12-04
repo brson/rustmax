@@ -177,8 +177,8 @@
     // jiff
     "crate::jiff::Timestamp":
     "api/jiff/struct.Timestamp.html",
-    "crate::jiff::Zoned":
-    "api/jiff/struct.Zoned.html",
+    "crate::jiff::ZonedDateTime":
+    "api/jiff/struct.ZonedDateTime.html",
     "crate::jiff::civil::DateTime":
     "api/jiff/civil/struct.DateTime.html",
     "crate::jiff::civil::Date":

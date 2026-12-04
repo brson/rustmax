@@ -1,6 +1,6 @@
 //! Configuration file parsing for `folio.toml` and `folio.json5`.
 
-use rmx::jiff::{Timestamp, Zoned, tz::TimeZone};
+use rmx::jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use rmx::semver::{Version, VersionReq};
 use std::path::{Path, PathBuf};
 
@@ -78,11 +78,11 @@ impl Config {
     /// The time stamped into this build's output, in UTC.
     ///
     /// [`BuildConfig::timestamp`] if it is pinned, otherwise now.
-    pub fn build_time(&self) -> Zoned {
+    pub fn build_time(&self) -> ZonedDateTime {
         self.build
             .timestamp
             .unwrap_or_else(Timestamp::now)
-            .to_zoned(TimeZone::UTC)
+            .to_zoned_datetime(TimeZone::UTC)
     }
 
     /// Locate a collection's config file and the format it is written in.

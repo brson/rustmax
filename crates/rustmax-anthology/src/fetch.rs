@@ -36,7 +36,7 @@ pub fn fetch_post(post: &Post, output_dir: &Path) -> AnyResult<()> {
     // Save fetch info.
     let fetch_info = FetchInfo {
         url: post.url.clone(),
-        fetched_at: rmx::jiff::Zoned::now().to_string(),
+        fetched_at: rmx::jiff::ZonedDateTime::now().to_string(),
         status_code,
         final_url: if final_url != post.url {
             Some(final_url)

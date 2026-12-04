@@ -13,7 +13,7 @@ high-precision timestamps, and comprehensive parsing and formatting capabilities
 
 The library offers several core types:
 [`Timestamp`] for nanosecond-precision instants in time,
-[`Zoned`] for timezone-aware date-times,
+[`ZonedDateTime`] for timezone-aware date-times,
 [`DateTime`] for calendar date-times without timezone,
 [`Date`] for calendar dates,
 and [`Time`] for wall clock times.
@@ -74,7 +74,7 @@ println!("30 days later: {}", future);
 ```
 
 [`Timestamp`]: crate::jiff::Timestamp
-[`Zoned`]: crate::jiff::Zoned
+[`ZonedDateTime`]: crate::jiff::ZonedDateTime
 [`DateTime`]: crate::jiff::civil::DateTime
 [`Date`]: crate::jiff::civil::Date
 [`Time`]: crate::jiff::civil::Time

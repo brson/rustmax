@@ -196,7 +196,7 @@ brief = "Date and time library (legacy)"
 
 [topics.jiff]
 name = "jiff"
-aliases = ["date time", "jiff crate", "temporal", "Zoned", "civil date", "time zone", "duration", "datetime"]
+aliases = ["date time", "jiff crate", "temporal", "ZonedDateTime", "Zoned", "civil date", "time zone", "duration", "datetime"]
 category = "crate"
 brief = "Modern date and time library"
 

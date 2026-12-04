@@ -1,14 +1,14 @@
 //! Markdown to HTML rendering with syntax highlighting and intra-doc link resolution.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::{self, Write};
 use std::sync::LazyLock;
 
 use rmx::regex::Regex;
 
 use comrak::{markdown_to_html_with_plugins, Arena, Options};
-use comrak::adapters::SyntaxHighlighterAdapter;
+use comrak::adapters::{SyntaxHighlightMeta, SyntaxHighlighterAdapter};
 use comrak::nodes::NodeValue;
 use comrak::options::Plugins;
 use rustdoc_types::ItemKind;
@@ -409,16 +409,13 @@ impl SyntaxHighlighterAdapter for HighlightAdapter<'_> {
     fn write_highlighted(
         &self,
         output: &mut dyn Write,
-        lang: Option<&str>,
-        code: &str,
+        hl: &SyntaxHighlightMeta<'_>,
     ) -> fmt::Result {
         // Extract base language, stripping modifiers like ",ignore", ",no_run", etc.
         // Rustdoc assumes unlabeled code blocks are Rust.
-        // "text" means plain text (no highlighting).
-        let base_lang = lang
-            .map(|l| l.split(',').next().unwrap_or(l).trim())
-            .filter(|l| !l.is_empty())
-            .unwrap_or("rust");
+        let base_lang = hl.lang.split(',').next().unwrap_or(hl.lang).trim();
+        let base_lang = if base_lang.is_empty() { "rust" } else { base_lang };
+        let code = hl.code;
 
         // "text" means no syntax highlighting.
         if base_lang == "text" {
@@ -432,7 +429,8 @@ impl SyntaxHighlighterAdapter for HighlightAdapter<'_> {
     fn write_pre_tag(
         &self,
         output: &mut dyn Write,
-        attributes: HashMap<&'static str, Cow<'_, str>>,
+        _hl: &SyntaxHighlightMeta<'_>,
+        attributes: BTreeMap<&str, Cow<'_, str>>,
     ) -> fmt::Result {
         let mut attrs = String::new();
         for (key, value) in &attributes {
@@ -444,7 +442,8 @@ impl SyntaxHighlighterAdapter for HighlightAdapter<'_> {
     fn write_code_tag(
         &self,
         output: &mut dyn Write,
-        attributes: HashMap<&'static str, Cow<'_, str>>,
+        _hl: &SyntaxHighlightMeta<'_>,
+        attributes: BTreeMap<&str, Cow<'_, str>>,
     ) -> fmt::Result {
         let lang = attributes.get("class")
             .and_then(|c| c.strip_prefix("language-"))
