@@ -674,11 +674,11 @@
 
     // wasm-bindgen-futures
     "crate::wasm_bindgen_futures::JsFuture":
-    "api/wasm_bindgen_futures/struct.JsFuture.html",
+    "api/js_sys/futures/struct.JsFuture.html",
     "crate::wasm_bindgen_futures::future_to_promise":
-    "api/wasm_bindgen_futures/fn.future_to_promise.html",
+    "api/js_sys/futures/fn.future_to_promise.html",
     "crate::wasm_bindgen_futures::spawn_local":
-    "api/wasm_bindgen_futures/fn.spawn_local.html",
+    "api/js_sys/futures/fn.spawn_local.html",
 
     // libc
     "crate::libc::open":

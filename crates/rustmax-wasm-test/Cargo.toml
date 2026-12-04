@@ -14,5 +14,5 @@ crate-type = ["cdylib"]
 [dependencies]
 rmx.package = "rustmax"
 rmx.path = "../rustmax"
-rmx.version = "0.0.14"
+rmx.version = "0.0.15"
 rmx.features = ["rmx-profile-portable"]

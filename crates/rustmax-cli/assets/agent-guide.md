@@ -1,7 +1,7 @@
 # Rustmax for coding agents
 
 This guide is for coding agents working in a Rust project that uses
-`rustmax`. It describes rustmax 0.0.14. The same text is printed by
+`rustmax`. It describes rustmax 0.0.15. The same text is printed by
 `rustmax agents` and published at <https://rustmax.net/agent-guide.md>.
 
 `rustmax` is a single crate that re-exports a curated set of
@@ -22,7 +22,7 @@ The workspace `Cargo.toml` declares it, usually renamed to `rmx`:
 ```toml
 [workspace.dependencies]
 rmx.package = "rustmax"
-rmx.version = "0.0.14"
+rmx.version = "0.0.15"
 rmx.features = [
   "rmx-profile-portable",
 ]
@@ -287,6 +287,14 @@ Known renames that agents get wrong:
 - base64: the free functions `encode` and `decode` are gone. Use an
   engine: `use rmx::base64::prelude::*;` then
   `BASE64_STANDARD.encode(..)`.
+- jiff 1.0 and later (rustmax 0.0.15 and later): `Zoned` is
+  `ZonedDateTime`, and `Timestamp::to_zoned` is `to_zoned_datetime`.
+- comrak 1.0 and later (rustmax 0.0.15 and later): options, plugins
+  and node payloads are `#[non_exhaustive]`, so start from `default()`
+  and assign fields, and use constructors like
+  `ResolvedReference::new`. `SyntaxHighlighterAdapter` methods take a
+  `&SyntaxHighlightMeta` (with a non-optional `lang`) and a `BTreeMap`
+  of attributes.
 
 ### Looking up APIs
 
