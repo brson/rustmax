@@ -104,6 +104,9 @@ enum CliCmd {
     /// Generate API docs and a source browser for the current workspace, linked to each other.
     RmxdocBrowse(CliCmdRmxdocBrowse),
 
+    /// Rank a workspace's abstractions and report how they relate. Needs the pinned nightly.
+    Arch(CliCmdArch),
+
     /// Validate the topic index.
     ValidateTopics(CliCmdValidateTopics),
 
@@ -325,6 +328,22 @@ struct CliCmdBrowse {
     browse: BrowseArgs,
 }
 
+#[derive(clap::Args)]
+struct CliCmdArch {
+    /// A directory in the workspace to analyze.
+    #[arg(default_value = ".")]
+    workspace: std::path::PathBuf,
+    /// Use an existing SCIP index instead of running `rust-analyzer scip`.
+    #[arg(long)]
+    scip: Option<std::path::PathBuf>,
+    /// How many of the highest-ranked abstractions to report.
+    #[arg(long, default_value_t = 40)]
+    top: usize,
+    /// Also write the whole graph as JSON to this file.
+    #[arg(long, value_name = "PATH")]
+    json: Option<std::path::PathBuf>,
+}
+
 /// Source browser options shared by `browse` and `rmxdoc-browse`.
 #[derive(clap::Args)]
 struct BrowseArgs {
@@ -470,6 +489,7 @@ impl CliOpts {
             CliCmd::Rmxdoc(cmd) => cmd.run(),
             CliCmd::Browse(cmd) => cmd.run(),
             CliCmd::RmxdocBrowse(cmd) => cmd.run(),
+            CliCmd::Arch(cmd) => cmd.run(),
             CliCmd::ValidateTopics(cmd) => cmd.run(),
             CliCmd::ValidateLinks(cmd) => cmd.run(),
             CliCmd::AddAnalytics(cmd) => cmd.run(),
@@ -924,6 +944,20 @@ impl CliCmdBrowse {
             stats.files, stats.directories, stats.symbols, stats.workspace_symbols,
         );
         println!("Open {}/index.html to view.", output.display());
+        Ok(())
+    }
+}
+
+impl CliCmdArch {
+    fn run(&self) -> AnyResult<()> {
+        let config = rustmax_codebrowser::arch::Config { workspace: self.workspace.clone(), scip: self.scip.clone() };
+        let arch = rustmax_codebrowser::arch::analyze(&config)?;
+        if let Some(path) = &self.json {
+            std::fs::write(path, serde_json::to_string_pretty(&arch)?)
+                .with_context(|| format!("failed to write {}", path.display()))?;
+            eprintln!("Wrote {} nodes and {} edges to {}.", arch.nodes.len(), arch.edges.len(), path.display());
+        }
+        print!("{}", rustmax_codebrowser::arch::report(&arch, self.top));
         Ok(())
     }
 }

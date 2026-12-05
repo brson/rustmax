@@ -9,7 +9,74 @@ crosses between threads, in what order things are called).
 The MVP target is `brson/synth4`: 28 crates, roughly 200k lines, written
 mostly by agents, with a hand-written `botdocs/design.md` to check against.
 
-Status: proposal, nothing implemented.
+Status: phase 1 (facts and ranking, text output) is implemented as
+`rustmax arch [WORKSPACE] [--scip INDEX] [--top N] [--json PATH]`, in
+`crates/rustmax-codebrowser/src/arch/`. Later phases are proposals.
+
+
+## Implementation notes
+
+- `arch/facts.rs` builds the graph. It reuses the code browser's SCIP
+  index and its rustdoc-to-SCIP `Matcher`, and runs rustdoc through
+  `rustdoc::for_each_crate`, which `--rustdoc` browsing shares. Relations
+  are recorded between SCIP symbols and resolved to nodes at the end,
+  because a crate's JSON refers to workspace crates not yet processed.
+- Nodes are structs, enums, unions, traits, type aliases, and free
+  functions. Methods, fields, variants, and associated items fold into
+  their owner; a blanket impl's methods fold into its trait.
+- `uses` edges come from SCIP references, attributed to the innermost
+  rustdoc item span on the reference's line (`paint_lines`). References
+  outside any item span (imports, `#[cfg(test)]` modules, `tests/`) count
+  as `loose_refs` and do not rank.
+- Derived impls are skipped, except that a derived `Copy` marks the type.
+- `adapts` needs more than a bounded parameter in the self type, which made
+  `Sample` "adapt" to every processor. The bound trait must not require
+  `Copy` (that excludes numeric abstractions), the struct must hold the
+  parameter in a field other than `PhantomData`, and the parameter must not
+  have a default in the struct's declaration (that excludes knobs like
+  `K: MathKernel = AudioMath`).
+- Roles (`rank::assign_roles`): traits; components, found by fixpoint, are
+  types that implement a non-`Copy` workspace trait or hold a trait or
+  component; values are `Copy` types, fieldless enums, and structs with at
+  most one field; the rest are data. The report ranks each role
+  separately, which is what keeps vocabulary like `SampleRate` from
+  crowding out the structure.
+- Score: other crates relating to the node, other files relating to it,
+  other crates mentioning it in signatures, fields, or bounds, cross-file
+  reference count, PageRank, and for traits the spread of implementations.
+  Components and data then gain a quarter of the scores of the three most
+  important non-value things they hold or are held by. Without that,
+  `ProcessNode`, used only inside `synth4-engine`, ranked 8; with it, it
+  leads the components.
+- On synth4: SCIP takes 82 s; the first rustdoc pass about 4 minutes,
+  later passes about 30 s. 1,782 nodes, 10,133 edges.
+
+
+## Phase 1 results on synth4
+
+What it gets right, with no synth4 configuration:
+
+- Traits: `AudioDevice` first, then `Automatable`, `Source`, `Sample`,
+  `MathKernel`, `SampleProcessor`. The `adapts` edges are exactly
+  `Source -> AudioDevice`, `SampleProcessor -> AudioDevice`,
+  `Voice -> AudioDevice` (through `PolySynth`), plus one test helper.
+- Components: `ProcessNode` (holds `AudioDevice`), `GarbagePacket`,
+  `PreparedUpdate`, `RtParallelEngine`, `EngineHandle`. Together with the
+  adapters this is the processing model diagram of synth4's `design.md`.
+- Data: `AudioConfig`, `ProcessContext`, `Event`, `GraphTopology`,
+  `GraphPreset -> NodeConfig -> DeviceConfig`.
+- Trait families collapse: `Source` is "41 in `synth4-dsp/src/osc`".
+
+What is still off:
+
+- `RecyclingCache`, `LibmMath`, and the `ControlMath`/`AudioMath` aliases
+  rank high among components: ownership propagation is generous.
+- Free functions are mostly math helpers (`fft`, `db_to_gain`). Ranking
+  functions well probably needs entry points and call spines (phase 5).
+- `RtParallelEngine` "holds" `PreparedUpdate` and `GarbagePacket`, which
+  are really the ends of `rtrb` rings. Channels are phase 3.
+- Test helpers inside `src/` that are not `#[cfg(test)]` (synth4-cli's
+  `dsp_report/tests.rs`) count as code.
 
 
 ## The problem

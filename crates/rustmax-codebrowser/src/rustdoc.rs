@@ -18,11 +18,26 @@ use std::process::Command;
 ///
 /// Returns the number of relations added.
 pub fn add_relations(metadata: &Metadata, index: &mut Index) -> AnyResult<usize> {
-    let target_dir = metadata.target_directory.join("rmxbrowse-rustdoc");
     let mut edits = Vec::new();
+    for_each_crate(metadata, |krate, _| {
+        edits.extend(relations(index, krate));
+        Ok(())
+    })?;
+    Ok(apply(index, edits))
+}
+
+/// Generate rustdoc JSON, with private items, for each lib and bin target of the workspace,
+/// and call `f` with each, and whether it is a lib.
+///
+/// Each crate's JSON is read right after it is generated:
+/// targets with the same crate name, like a binary and a library in different packages,
+/// write the same file.
+pub fn for_each_crate(metadata: &Metadata, mut f: impl FnMut(&Crate, bool) -> AnyResult<()>) -> AnyResult<()> {
+    let target_dir = metadata.target_directory.join("rmxbrowse-rustdoc");
     for package in metadata.members() {
         for target in &package.targets {
-            let selector: Vec<&str> = if target.kind.iter().any(|k| k.ends_with("lib") || k == "proc-macro") {
+            let is_lib = target.kind.iter().any(|k| k.ends_with("lib") || k == "proc-macro");
+            let selector: Vec<&str> = if is_lib {
                 vec!["--lib"]
             } else if target.kind.iter().any(|k| k == "bin") {
                 vec!["--bin", &target.name]
@@ -50,14 +65,11 @@ pub fn add_relations(metadata: &Metadata, index: &mut Index) -> AnyResult<usize>
                     String::from_utf8_lossy(&output.stderr),
                 );
             }
-            // Read each crate's JSON right away: targets with the same crate name,
-            // like a binary and a library in different packages, write the same file.
             let json = target_dir.join("doc").join(format!("{}.json", target.name.replace('-', "_")));
-            let krate = rustmax_rustdoc::load_json(&json)?;
-            edits.extend(relations(index, &krate));
+            f(&rustmax_rustdoc::load_json(&json)?, is_lib)?;
         }
     }
-    Ok(apply(index, edits))
+    Ok(())
 }
 
 #[derive(Debug, PartialEq)]
@@ -94,7 +106,7 @@ fn apply(index: &mut Index, edits: Vec<Edit>) -> usize {
 }
 
 /// Lookups from rustdoc items to SCIP symbols.
-struct Matcher<'a> {
+pub(crate) struct Matcher<'a> {
     index: &'a Index,
     krate: &'a Crate,
     /// Global definitions in each file, as `(line, symbol)`, sorted.
@@ -104,7 +116,7 @@ struct Matcher<'a> {
 }
 
 impl<'a> Matcher<'a> {
-    fn new(index: &'a Index, krate: &'a Crate) -> Matcher<'a> {
+    pub(crate) fn new(index: &'a Index, krate: &'a Crate) -> Matcher<'a> {
         let mut defs_by_file: HashMap<&str, Vec<(u32, SymId)>> = HashMap::new();
         for (path, doc) in &index.documents {
             let defs = defs_by_file.entry(path.as_str()).or_default();
@@ -125,7 +137,7 @@ impl<'a> Matcher<'a> {
     }
 
     /// The workspace file and zero-based line where an item starts.
-    fn location(&self, id: &Id) -> Option<Location> {
+    pub(crate) fn location(&self, id: &Id) -> Option<Location> {
         let span = self.krate.index.get(id)?.span.as_ref()?;
         if span.filename.is_absolute() {
             return None;
@@ -135,7 +147,7 @@ impl<'a> Matcher<'a> {
     }
 
     /// The SCIP symbol for a rustdoc item.
-    fn symbol(&self, id: &Id) -> Option<SymId> {
+    pub(crate) fn symbol(&self, id: &Id) -> Option<SymId> {
         if let Some(item) = self.krate.index.get(id) {
             let name = item.name.as_deref()?;
             let span = item.span.as_ref()?;

@@ -1,0 +1,598 @@
+//! Extraction of nodes and edges from rustdoc JSON and the SCIP index.
+//!
+//! Relations are first recorded between SCIP symbols,
+//! because a crate's JSON can refer to items of a workspace crate
+//! that has not been processed yet.
+//! [`Builder::finish`] resolves symbols to nodes,
+//! mapping members (methods, fields, variants) to the item that owns them.
+
+use super::{Arch, CrateInfo, Edge, EdgeKind, Node, NodeId, NodeKind, Role, first_sentence};
+use crate::index::{Index, SymId, Target};
+use crate::metadata::Metadata;
+use crate::rustdoc::Matcher;
+use crate::summary::Owners;
+use rmx::prelude::*;
+use rustmax_rustdoc::rustdoc_types::{
+    Attribute, Crate, GenericArg, Path as RdPath, Struct, GenericArgs, GenericBound, GenericParamDefKind, Generics, Id, ItemEnum,
+    StructKind, Type, VariantKind, Visibility, WherePredicate,
+};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// Bounds on generic parameters in scope: parameter name to bounding traits.
+type Bounds = HashMap<String, Vec<SymId>>;
+
+pub struct Builder<'a> {
+    index: &'a Index,
+    owners: Owners,
+    nodes: Vec<Node>,
+    by_sym: HashMap<SymId, NodeId>,
+    /// Methods, fields, variants and associated items, to the symbol of their owner.
+    member_owner: HashMap<SymId, SymId>,
+    /// Item spans per file, as zero-based `(first line, last line, owner symbol)`.
+    spans: HashMap<String, Vec<(u32, u32, SymId)>>,
+    /// Structural relations between symbols. Recorded as a set: crates can repeat items.
+    relations: HashSet<(SymId, SymId, EdgeKind)>,
+    /// Crate summaries, and whether each came from a lib target.
+    crates: BTreeMap<String, (Option<String>, bool)>,
+    /// Types implementing `Copy`.
+    copy_types: HashSet<SymId>,
+    /// Traits with `Copy` as a supertrait, like numeric abstractions.
+    value_traits: HashSet<SymId>,
+    /// Number of fields of each struct, union, and enum, over all variants.
+    field_counts: HashMap<SymId, u32>,
+}
+
+impl<'a> Builder<'a> {
+    pub fn new(metadata: &Metadata, index: &'a Index) -> AnyResult<Builder<'a>> {
+        let members = metadata.members();
+        let mut dirs = Vec::new();
+        for package in &members {
+            dirs.push((package.rel_dir(&metadata.workspace_root)?, package.name.clone()));
+        }
+        let owners = Owners::new(dirs.iter().map(|(d, n)| (d.as_str(), n.as_str())));
+        let crates = members.iter().map(|p| (p.name.clone(), (None, false))).collect();
+        Ok(Builder {
+            index,
+            owners,
+            nodes: Vec::new(),
+            by_sym: HashMap::new(),
+            member_owner: HashMap::new(),
+            spans: HashMap::new(),
+            relations: HashSet::new(),
+            crates,
+            copy_types: HashSet::new(),
+            value_traits: HashSet::new(),
+            field_counts: HashMap::new(),
+        })
+    }
+
+    pub fn add_crate(&mut self, krate: &Crate, is_lib: bool) {
+        let m = Matcher::new(self.index, krate);
+        let mut x = Extractor { b: self, m: &m, krate, is_lib };
+        x.run();
+    }
+
+    pub fn finish(mut self) -> Arch {
+        let resolve = |sym: SymId| -> Option<NodeId> {
+            let owner = self.member_owner.get(&sym).copied().unwrap_or(sym);
+            self.by_sym.get(&owner).copied()
+        };
+
+        let mut edges: HashMap<(NodeId, NodeId, EdgeKind), u32> = HashMap::new();
+        for (from, to, kind) in &self.relations {
+            if *kind == EdgeKind::Adapts && self.value_traits.contains(from) {
+                continue;
+            }
+            if let (Some(from), Some(to)) = (resolve(*from), resolve(*to))
+                && from != to
+            {
+                edges.insert((from, to, *kind), 1);
+            }
+        }
+
+        // Uses, from SCIP references, attributed to the innermost enclosing item.
+        let mut loose: HashMap<NodeId, u32> = HashMap::new();
+        for (path, doc) in &self.index.documents {
+            let owner_by_line = paint_lines(self.spans.get(path).map(Vec::as_slice).unwrap_or(&[]));
+            for occ in doc.occurrences.iter().filter(|o| !o.is_def) {
+                let Target::Global(sym) = occ.target else { continue };
+                let Some(to) = resolve(sym) else { continue };
+                let user = owner_by_line.get(occ.line as usize).copied().flatten().and_then(resolve);
+                match user {
+                    Some(from) if from != to => *edges.entry((from, to, EdgeKind::Uses)).or_default() += 1,
+                    Some(_) => {}
+                    None => *loose.entry(to).or_default() += 1,
+                }
+            }
+        }
+        for (id, count) in loose {
+            self.nodes[id as usize].loose_refs = count;
+        }
+        for (sym, id) in &self.by_sym {
+            let node = &mut self.nodes[*id as usize];
+            node.copy = self.copy_types.contains(sym) || self.value_traits.contains(sym);
+            node.fields = self.field_counts.get(sym).copied().unwrap_or(0);
+        }
+
+        let mut edges: Vec<Edge> =
+            edges.into_iter().map(|((from, to, kind), count)| Edge { from, to, kind, count }).collect();
+        edges.sort_by_key(|e| (e.from, e.to, e.kind));
+        let crates = self.crates.into_iter().map(|(name, (summary, _))| CrateInfo { name, summary }).collect();
+        Arch { crates, nodes: self.nodes, edges }
+    }
+}
+
+/// For each line of a file, the owner of the innermost span covering it.
+fn paint_lines(spans: &[(u32, u32, SymId)]) -> Vec<Option<SymId>> {
+    let Some(last) = spans.iter().map(|s| s.1).max() else { return Vec::new() };
+    let mut lines = vec![None; last as usize + 1];
+    let mut sorted: Vec<_> = spans.to_vec();
+    sorted.sort_by_key(|(first, last, _)| std::cmp::Reverse(last - first));
+    for (first, last, owner) in sorted {
+        for line in &mut lines[first as usize..=last as usize] {
+            *line = Some(owner);
+        }
+    }
+    lines
+}
+
+struct Extractor<'b, 'a, 'm> {
+    b: &'b mut Builder<'a>,
+    m: &'m Matcher<'m>,
+    krate: &'m Crate,
+    is_lib: bool,
+}
+
+impl Extractor<'_, '_, '_> {
+    fn run(&mut self) {
+        let krate = self.krate;
+        if let Some(root) = krate.index.get(&krate.root)
+            && let Some(loc) = self.m.location(&krate.root)
+            && let Some(package) = self.b.owners.owner(&loc.path)
+            && let Some((summary, from_lib)) = self.b.crates.get_mut(package)
+            // A package's lib describes it, or failing that the bin named after it.
+            && !*from_lib
+            && (self.is_lib || root.name.as_deref() == Some(&package.replace('-', "_")))
+        {
+            *summary = root.docs.as_deref().and_then(first_sentence);
+            *from_lib = self.is_lib;
+        }
+
+        // Members first, so free functions can be told from methods.
+        let mut is_member: HashSet<&Id> = HashSet::new();
+        for item in krate.index.values() {
+            match &item.inner {
+                ItemEnum::Impl(imp) => is_member.extend(&imp.items),
+                ItemEnum::Trait(tr) => is_member.extend(&tr.items),
+                _ => {}
+            }
+        }
+
+        for (id, item) in &krate.index {
+            if self.m.location(id).is_none() {
+                continue;
+            }
+            let kind = match &item.inner {
+                ItemEnum::Struct(_) => NodeKind::Struct,
+                ItemEnum::Enum(_) => NodeKind::Enum,
+                ItemEnum::Union(_) => NodeKind::Union,
+                ItemEnum::Trait(_) => NodeKind::Trait,
+                ItemEnum::TypeAlias(_) => NodeKind::TypeAlias,
+                ItemEnum::Function(_) if !is_member.contains(id) => NodeKind::Function,
+                ItemEnum::Impl(_) => {
+                    self.impl_block(id);
+                    continue;
+                }
+                _ => continue,
+            };
+            let Some(sym) = self.m.symbol(id) else { continue };
+            self.node(id, sym, kind);
+            self.span(id, sym);
+            self.item_relations(id, sym);
+        }
+    }
+
+    fn node(&mut self, id: &Id, sym: SymId, kind: NodeKind) {
+        if self.b.by_sym.contains_key(&sym) {
+            return;
+        }
+        let item = &self.krate.index[id];
+        let symbol = &self.b.index.symbols[sym as usize];
+        let loc = self.m.location(id).expect("checked by caller");
+        let krate = self.b.owners.owner(&loc.path).unwrap_or("").to_string();
+        let node = Node {
+            path: symbol.display_path(),
+            name: item.name.clone().unwrap_or_default(),
+            kind,
+            krate,
+            file: loc.path,
+            line: loc.line,
+            public: matches!(item.visibility, Visibility::Public),
+            summary: item.docs.as_deref().and_then(first_sentence),
+            loose_refs: 0,
+            copy: false,
+            fields: 0,
+            role: Role::Value,
+            score: 0.0,
+            metrics: default(),
+        };
+        self.b.by_sym.insert(sym, self.b.nodes.len() as NodeId);
+        self.b.nodes.push(node);
+    }
+
+    fn span(&mut self, id: &Id, owner: SymId) {
+        let Some(span) = self.krate.index.get(id).and_then(|i| i.span.as_ref()) else { return };
+        let Some(loc) = self.m.location(id) else { return };
+        let (first, last) = (span.begin.0 as u32 - 1, span.end.0 as u32 - 1);
+        self.b.spans.entry(loc.path).or_default().push((first, last, owner));
+    }
+
+    fn relate(&mut self, from: SymId, to: SymId, kind: EdgeKind) {
+        self.b.relations.insert((from, to, kind));
+    }
+
+    fn member(&mut self, id: &Id, owner: SymId) {
+        if let Some(sym) = self.m.symbol(id) {
+            self.b.member_owner.insert(sym, owner);
+        }
+    }
+
+    /// Relations of a struct, enum, union, trait, type alias, or free function.
+    fn item_relations(&mut self, id: &Id, sym: SymId) {
+        let krate = self.krate;
+        let item = &krate.index[id];
+        match &item.inner {
+            ItemEnum::Struct(s) => {
+                let bounds = self.bounds(&s.generics, &Bounds::new());
+                self.generic_bounds(sym, &bounds);
+                let fields: Vec<&Id> = match &s.kind {
+                    StructKind::Unit => Vec::new(),
+                    StructKind::Tuple(fields) => fields.iter().flatten().collect(),
+                    StructKind::Plain { fields, .. } => fields.iter().collect(),
+                };
+                self.b.field_counts.insert(sym, fields.len() as u32);
+                self.fields(sym, &fields, &bounds);
+            }
+            ItemEnum::Union(u) => {
+                let bounds = self.bounds(&u.generics, &Bounds::new());
+                self.generic_bounds(sym, &bounds);
+                self.b.field_counts.insert(sym, u.fields.len() as u32);
+                self.fields(sym, &u.fields.iter().collect::<Vec<_>>(), &bounds);
+            }
+            ItemEnum::Enum(e) => {
+                let bounds = self.bounds(&e.generics, &Bounds::new());
+                self.generic_bounds(sym, &bounds);
+                let mut count = 0;
+                for variant_id in &e.variants {
+                    self.member(variant_id, sym);
+                    let Some(ItemEnum::Variant(v)) = krate.index.get(variant_id).map(|i| &i.inner) else { continue };
+                    let fields: Vec<&Id> = match &v.kind {
+                        VariantKind::Plain => Vec::new(),
+                        VariantKind::Tuple(fields) => fields.iter().flatten().collect(),
+                        VariantKind::Struct { fields, .. } => fields.iter().collect(),
+                    };
+                    count += fields.len() as u32;
+                    self.fields(sym, &fields, &bounds);
+                }
+                self.b.field_counts.insert(sym, count);
+            }
+            ItemEnum::Trait(tr) => {
+                let mut bounds = self.bounds(&tr.generics, &Bounds::new());
+                if tr.bounds.iter().any(|b| matches!(b, GenericBound::TraitBound { trait_, .. } if last_segment(&trait_.path) == "Copy")) {
+                    self.b.value_traits.insert(sym);
+                }
+                for sup in self.trait_bounds(&tr.bounds) {
+                    self.relate(sym, sup, EdgeKind::Bound);
+                }
+                self.generic_bounds(sym, &bounds);
+                bounds.insert("Self".to_string(), vec![sym]);
+                for member_id in &tr.items {
+                    self.member(member_id, sym);
+                    self.function_relations(member_id, sym, &bounds);
+                }
+            }
+            ItemEnum::TypeAlias(alias) => {
+                let bounds = self.bounds(&alias.generics, &Bounds::new());
+                for (to, _) in self.types(&alias.type_, &bounds) {
+                    self.relate(sym, to, EdgeKind::Owns);
+                }
+            }
+            ItemEnum::Function(_) => self.function_relations(id, sym, &Bounds::new()),
+            _ => {}
+        }
+    }
+
+    fn fields(&mut self, owner: SymId, fields: &[&Id], bounds: &Bounds) {
+        let krate = self.krate;
+        for field_id in fields {
+            self.member(field_id, owner);
+            let Some(ItemEnum::StructField(ty)) = krate.index.get(*field_id).map(|i| &i.inner) else { continue };
+            for (to, shared) in self.types(ty, bounds) {
+                self.relate(owner, to, if shared { EdgeKind::Shares } else { EdgeKind::Owns });
+            }
+        }
+    }
+
+    /// Signature and bound relations of a function or method, attributed to `owner`.
+    fn function_relations(&mut self, id: &Id, owner: SymId, outer: &Bounds) {
+        let krate = self.krate;
+        let Some(ItemEnum::Function(f)) = krate.index.get(id).map(|i| &i.inner) else { return };
+        let bounds = self.bounds(&f.generics, outer);
+        self.generic_bounds(owner, &bounds);
+        let types = f.sig.inputs.iter().map(|(_, t)| t).chain(f.sig.output.as_ref());
+        let mut targets = Vec::new();
+        for ty in types {
+            targets.extend(self.types(ty, &bounds));
+        }
+        for (to, _) in targets {
+            self.relate(owner, to, EdgeKind::Signature);
+        }
+    }
+
+    fn generic_bounds(&mut self, owner: SymId, bounds: &Bounds) {
+        for traits in bounds.values() {
+            for tr in traits {
+                self.relate(owner, *tr, EdgeKind::Bound);
+            }
+        }
+    }
+
+    fn impl_block(&mut self, id: &Id) {
+        let krate = self.krate;
+        let item = &krate.index[id];
+        let ItemEnum::Impl(imp) = &item.inner else { return };
+        if imp.is_synthetic || imp.blanket_impl.is_some() || imp.is_negative {
+            return;
+        }
+        let derived = item.attrs.iter().any(|a| matches!(a, Attribute::AutomaticallyDerived));
+        if let (Some(trait_), Type::ResolvedPath(p)) = (&imp.trait_, &imp.for_)
+            && last_segment(&trait_.path) == "Copy"
+            && let Some(ty) = self.m.symbol(&p.id)
+        {
+            self.b.copy_types.insert(ty);
+        }
+        let trait_sym = imp.trait_.as_ref().and_then(|p| self.m.symbol(&p.id));
+        let self_sym = match &imp.for_ {
+            Type::ResolvedPath(p) => self.m.symbol(&p.id),
+            _ => None,
+        };
+        // A blanket impl over a workspace trait belongs to the trait.
+        let Some(owner) = self_sym.or(trait_sym) else { return };
+        if derived {
+            return;
+        }
+        self.span(id, owner);
+        let bounds = self.bounds(&imp.generics, &Bounds::new());
+
+        if let Some(tr) = trait_sym {
+            if let Some(ty) = self_sym {
+                self.relate(ty, tr, EdgeKind::Implements);
+            }
+            // A bounded parameter that the self type holds whole, or is, is adapted to the trait.
+            let params = match &imp.for_ {
+                Type::Generic(name) => vec![name.clone()],
+                Type::ResolvedPath(p) => self.adapted_params(p),
+                _ => Vec::new(),
+            };
+            for param in params {
+                for from in bounds.get(&param).into_iter().flatten() {
+                    self.relate(*from, tr, EdgeKind::Adapts);
+                }
+            }
+        }
+        self.generic_bounds(owner, &bounds);
+
+        let mut bounds = bounds;
+        bounds.insert("Self".to_string(), self_sym.into_iter().collect());
+        for member_id in &imp.items {
+            self.member(member_id, owner);
+            self.function_relations(member_id, owner, &bounds);
+        }
+    }
+
+    /// The generic parameters of an impl that its self type, a local struct, holds in a field.
+    ///
+    /// Parameters in the place of one with a default in the struct's declaration are left out:
+    /// they are knobs, like a math kernel, rather than the thing the struct wraps.
+    fn adapted_params(&self, self_ty: &RdPath) -> Vec<String> {
+        let Some(ItemEnum::Struct(s)) = self.krate.index.get(&self_ty.id).map(|i| &i.inner) else { return Vec::new() };
+        let Some(GenericArgs::AngleBracketed { args, .. }) = self_ty.args.as_deref() else { return Vec::new() };
+        args.iter()
+            .zip(&s.generics.params)
+            .filter_map(|(arg, param)| match (arg, &param.kind) {
+                (GenericArg::Type(Type::Generic(name)), GenericParamDefKind::Type { default: None, .. }) => {
+                    Some((name, &param.name))
+                }
+                _ => None,
+            })
+            .filter(|(_, declared)| self.holds_param(s, declared))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// Whether a struct has a field whose type mentions the generic parameter `name`,
+    /// other than as a `PhantomData` marker.
+    fn holds_param(&self, s: &Struct, name: &str) -> bool {
+        let fields: Vec<&Id> = match &s.kind {
+            StructKind::Unit => Vec::new(),
+            StructKind::Tuple(fields) => fields.iter().flatten().collect(),
+            StructKind::Plain { fields, .. } => fields.iter().collect(),
+        };
+        fields.iter().any(|f| match self.krate.index.get(*f).map(|i| &i.inner) {
+            Some(ItemEnum::StructField(Type::ResolvedPath(p))) if last_segment(&p.path) == "PhantomData" => false,
+            Some(ItemEnum::StructField(ty)) => {
+                let mut names = Vec::new();
+                generic_names(ty, &mut names);
+                names.iter().any(|n| n == name)
+            }
+            _ => false,
+        })
+    }
+
+    /// The workspace traits bounding each type parameter, added to `outer`.
+    fn bounds(&self, generics: &Generics, outer: &Bounds) -> Bounds {
+        let mut bounds = outer.clone();
+        for param in &generics.params {
+            if let GenericParamDefKind::Type { bounds: b, .. } = &param.kind {
+                bounds.entry(param.name.clone()).or_default().extend(self.trait_bounds(b));
+            }
+        }
+        for pred in &generics.where_predicates {
+            if let WherePredicate::BoundPredicate { type_: Type::Generic(name), bounds: b, .. } = pred {
+                bounds.entry(name.clone()).or_default().extend(self.trait_bounds(b));
+            }
+        }
+        bounds
+    }
+
+    fn trait_bounds(&self, bounds: &[GenericBound]) -> Vec<SymId> {
+        bounds
+            .iter()
+            .filter_map(|b| match b {
+                GenericBound::TraitBound { trait_, .. } => self.m.symbol(&trait_.id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The workspace items a type mentions, and whether each is behind shared ownership.
+    fn types(&self, ty: &Type, bounds: &Bounds) -> Vec<(SymId, bool)> {
+        let mut out = Vec::new();
+        self.walk(ty, bounds, false, &mut out);
+        out
+    }
+
+    fn walk(&self, ty: &Type, bounds: &Bounds, shared: bool, out: &mut Vec<(SymId, bool)>) {
+        match ty {
+            Type::ResolvedPath(p) => {
+                if let Some(sym) = self.m.symbol(&p.id) {
+                    out.push((sym, shared));
+                }
+                let shared = shared || is_shared(&p.path);
+                if let Some(args) = &p.args {
+                    self.walk_args(args, bounds, shared, out);
+                }
+            }
+            Type::DynTrait(d) => {
+                for poly in &d.traits {
+                    if let Some(sym) = self.m.symbol(&poly.trait_.id) {
+                        out.push((sym, shared));
+                    }
+                    if let Some(args) = &poly.trait_.args {
+                        self.walk_args(args, bounds, shared, out);
+                    }
+                }
+            }
+            Type::Generic(name) => {
+                out.extend(bounds.get(name).into_iter().flatten().map(|t| (*t, shared)));
+            }
+            Type::ImplTrait(b) => out.extend(self.trait_bounds(b).into_iter().map(|t| (t, shared))),
+            Type::Tuple(types) => types.iter().for_each(|t| self.walk(t, bounds, shared, out)),
+            Type::Slice(t)
+            | Type::Array { type_: t, .. }
+            | Type::Pat { type_: t, .. }
+            | Type::RawPointer { type_: t, .. }
+            | Type::BorrowedRef { type_: t, .. } => self.walk(t, bounds, shared, out),
+            Type::FunctionPointer(f) => {
+                for t in f.sig.inputs.iter().map(|(_, t)| t).chain(f.sig.output.as_ref()) {
+                    self.walk(t, bounds, shared, out);
+                }
+            }
+            Type::QualifiedPath { self_type, .. } => self.walk(self_type, bounds, shared, out),
+            Type::Primitive(_) | Type::Infer => {}
+        }
+    }
+
+    fn walk_args(&self, args: &GenericArgs, bounds: &Bounds, shared: bool, out: &mut Vec<(SymId, bool)>) {
+        match args {
+            GenericArgs::AngleBracketed { args, .. } => {
+                for arg in args {
+                    if let GenericArg::Type(t) = arg {
+                        self.walk(t, bounds, shared, out);
+                    }
+                }
+            }
+            GenericArgs::Parenthesized { inputs, output } => {
+                for t in inputs.iter().chain(output.as_ref()) {
+                    self.walk(t, bounds, shared, out);
+                }
+            }
+            GenericArgs::ReturnTypeNotation => {}
+        }
+    }
+}
+
+fn last_segment(path: &str) -> &str {
+    path.rsplit("::").next().unwrap_or(path)
+}
+
+/// Whether a path names a shared-ownership or locking wrapper.
+fn is_shared(path: &str) -> bool {
+    let last = last_segment(path);
+    matches!(last, "Arc" | "Rc" | "Weak" | "Mutex" | "RwLock") || last.starts_with("Atomic")
+}
+
+/// The names of generic parameters a type mentions.
+fn generic_names(ty: &Type, out: &mut Vec<String>) {
+    match ty {
+        Type::Generic(name) => out.push(name.clone()),
+        Type::ResolvedPath(p) => {
+            if let Some(GenericArgs::AngleBracketed { args, .. }) = p.args.as_deref() {
+                for arg in args {
+                    if let GenericArg::Type(t) = arg {
+                        generic_names(t, out);
+                    }
+                }
+            }
+        }
+        Type::Tuple(types) => types.iter().for_each(|t| generic_names(t, out)),
+        Type::Slice(t)
+        | Type::Array { type_: t, .. }
+        | Type::RawPointer { type_: t, .. }
+        | Type::BorrowedRef { type_: t, .. } => generic_names(t, out),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn innermost_span_wins() {
+        // An impl block on lines 2..=10 holding a method on lines 4..=6.
+        let lines = paint_lines(&[(2, 10, 1), (4, 6, 2)]);
+        assert_eq!(lines[0], None);
+        assert_eq!(lines[3], Some(1));
+        assert_eq!(lines[5], Some(2));
+        assert_eq!(lines[10], Some(1));
+        assert_eq!(lines.len(), 11);
+    }
+
+    #[test]
+    fn shared_wrappers() {
+        assert!(is_shared("Arc"));
+        assert!(is_shared("std::sync::Mutex"));
+        assert!(is_shared("AtomicU32"));
+        assert!(!is_shared("Vec"));
+        assert!(!is_shared("Box"));
+    }
+
+    #[test]
+    fn generic_names_in_self_types() {
+        let path = |name: &str, args: Vec<Type>| {
+            Type::ResolvedPath(RdPath {
+                path: name.to_string(),
+                id: Id(0),
+                args: Some(Box::new(GenericArgs::AngleBracketed {
+                    args: args.into_iter().map(GenericArg::Type).collect(),
+                    constraints: Vec::new(),
+                })),
+            })
+        };
+        let ty = path("W", vec![Type::Generic("P".to_string()), path("Vec", vec![Type::Generic("Q".to_string())])]);
+        let mut names = Vec::new();
+        generic_names(&ty, &mut names);
+        assert_eq!(names, ["P", "Q"]);
+    }
+}

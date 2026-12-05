@@ -13,6 +13,7 @@
 //! Optionally, rustdoc JSON adds trait and impl navigation,
 //! which SCIP does not provide.
 
+pub mod arch;
 mod docs;
 mod files;
 mod graph;
