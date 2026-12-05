@@ -1,0 +1,306 @@
+# Architecture viewer (proposal)
+
+A visual, top-down companion to `rustmax browse`. Where the code browser
+shows the text of code, the architecture viewer shows the few abstractions
+that carry the design and how they relate, in space (who owns, wraps,
+implements, depends on whom) and in time (which thread runs what, what
+crosses between threads, in what order things are called).
+
+The MVP target is `brson/synth4`: 28 crates, roughly 200k lines, written
+mostly by agents, with a hand-written `botdocs/design.md` to check against.
+
+Status: proposal, nothing implemented.
+
+
+## The problem
+
+Code is a bad medium for structure. Its relationships are spread over
+hundreds of files, and nothing in the text says which 30 of its 4,000
+definitions matter. When agents write the code, the person directing them
+never builds that mental model by typing it, and the design docs they write
+drift from the code.
+
+So the tool has two jobs:
+
+1. **Rank.** Infer the load-bearing abstractions and hide the rest.
+2. **Project.** Show the relationships between them in a few fixed views,
+   each answering one kind of question, each with drill-down.
+
+Ranking matters more than rendering. A beautiful graph of 4,000 nodes is
+useless; a plain list of the right 30 names is already valuable.
+
+
+## Success criterion for synth4
+
+Without any synth4-specific configuration, the tool should produce
+something recognizably equivalent to the hand-drawn diagrams in
+synth4's `design.md`:
+
+```
+Source / SampleProcessor<CHANNELS>   (synth4-dsp)
+  | RunProcessor
+AudioDevice                          (synth4-core)
+  |
+ProcessNode                          (synth4-engine)
+  |
+RtParallelEngine                     (synth4-engine)
+```
+
+and its crate map's one-line roles, and it should show what design.md only
+says in prose: the control thread and RT thread, the `rtrb` rings between
+them (`PreparedUpdate` in, `GarbagePacket` out), the sandbox child process
+behind shared memory, and that `mediadb` is a separate system that happens
+to share the workspace.
+
+
+## Data: the architecture graph
+
+Every view is a projection of one typed graph, `arch.json`, built from the
+inputs the code browser already gathers (SCIP, rustdoc JSON with private
+items, `cargo metadata`). No new external tools.
+
+Nodes:
+
+- **crate**, **module**
+- **trait**, **type** (struct, enum, union, alias)
+- **fn** (free functions and methods)
+- **context**: a thread, process, or task, inferred (see below)
+- **channel**: a ring buffer, mpsc, shared memory region, or `Arc` shared
+  state, inferred from construction sites
+
+Edges, with their sources:
+
+| Edge | Meaning | Source |
+|---|---|---|
+| `implements` | type implements trait | rustdoc impls (already joined) |
+| `adapts` | trait A is lifted to trait B, e.g. `impl<P: SampleProcessor> AudioDevice for W<P>` | rustdoc impl generics |
+| `owns` | type has a field of type B (with multiplicity: one, `Option`, `Vec`, `Box<dyn>`) | rustdoc struct fields |
+| `shares` | field through `Arc`, `Rc`, atomics, `Mutex` | rustdoc struct fields |
+| `generic_over` | type or fn is parameterized by a trait bound | rustdoc generics |
+| `signature` | fn takes or returns a type | rustdoc fn decls |
+| `calls` | fn body references fn / trait method | SCIP occurrences inside rustdoc item spans |
+| `constructs` | fn body constructs type | SCIP occurrences of the type or its `new` |
+| `spawns` | fn starts a context | calls to `thread::spawn`, `Command::spawn`, `tokio::spawn`, etc. |
+| `sends` / `receives` | context uses one end of a channel | channel endpoint types flowing to each context |
+| `depends` | crate depends on crate, labeled with the items used | `cargo metadata` + SCIP cross-crate occurrences |
+
+`calls` attributes a SCIP occurrence to the innermost rustdoc item whose span
+encloses it. rust-analyzer does not fill SCIP's `enclosing_range`, so that
+is the join. A method called through a generic bound resolves to the trait
+method, which gives the "dispatches through trait" edges for free.
+
+
+## Ranking: what counts as important
+
+Scores are computed per node, then each view shows a budget (about 7 to 15
+nodes per level) and collapses the rest.
+
+Signals that raise a node:
+
+- **Crossing boundaries.** References from other crates count far more
+  than references from the same module. A type used only inside one module
+  is internal to it, however often it is mentioned.
+- **Vocabulary.** Appearing in the public signatures of other crates' items
+  (`ProcessContext`, `Event`, `SampleRate`).
+- **Extension points.** Traits with many implementors spread across many
+  modules (`AudioDevice`: 48 impls, `Source`: 44, `SampleProcessor`: 22).
+- **Adapters.** Anything that lifts one trait to another is a layer
+  boundary and is always shown.
+- **Hubs.** PageRank or betweenness on the type graph: things through
+  which many paths pass (`RtParallelEngine`, `PolySynth`).
+- **Roots.** Entry points: `main`, CLAP entry macros, `extern "C"` exports,
+  spawned closures, types a binary constructs first.
+
+Signals that lower a node:
+
+- Error types, builders, newtypes over primitives, derive-only impls.
+- Test, bench, and example code, and binaries that are tooling (synth4-cli's
+  `dsp_report` alone is 20k lines and should not dominate anything).
+- Leaf implementors: the 44 `Source` impls collapse into one node, "44
+  Sources", grouped by module (`osc/` 30, `noise` 3, ...), expandable.
+
+The score is a sum of these with tunable weights. Tuning happens against
+synth4's design.md before any rendering work: the first deliverable is a
+text dump of the top 50, compared by eye with the crate map and the trait
+list.
+
+
+## Execution contexts (the temporal part)
+
+Static analysis can infer most of what a "which thread is this on" picture
+needs:
+
+1. Find context roots: `thread::spawn` closures, `main`, `Command::spawn`
+   targets, and well-known callback entries (CLAP `process`, cpal stream
+   callbacks, `AudioWorklet` exports).
+2. Propagate along `calls` edges. Every fn reachable from a root is tagged
+   with it; fns reachable from several roots are shared code and are drawn
+   on the boundary.
+3. Find channels: construction sites of `rtrb::RingBuffer`, `mpsc`,
+   `crossbeam_channel`, shared-memory mappings, `Arc<Atomic*>`. Follow
+   where each endpoint goes (field of which type, owned by which context).
+   The channel's item type labels the edge.
+4. Name contexts from their roots (`rt_parallel_engine::process`,
+   `driver::run`), overridable in config.
+
+Lifecycle order per extension trait: list its methods in declaration order
+and, for each, which contexts call it and how often (`prepare` from control,
+`process` from RT, `reset` from both). That shows the protocol
+(`new -> prepare -> process* -> reset`) without needing to infer temporal
+order from control flow.
+
+What this misses: dynamic dispatch through `Box<dyn Fn>`, callbacks
+registered at runtime, and macros that hide spawns. These get a
+"reachable only by inference" style or need a config hint.
+
+
+## Views
+
+Each view is a static HTML page with an SVG and a little JS, in the code
+browser's site, every node linked to its source page and API docs. All
+views share three interactions: click to focus (show the node's
+neighborhood, fade the rest), expand a collapsed group, toggle edge kinds.
+
+### 1. System map
+
+The existing crate graph, upgraded: crates grouped into connected
+subsystems (synth4 vs mediadb), laid out in layers, each crate showing its
+one to three top-ranked exported abstractions, and each edge labeled with
+*what* crosses it ("`AudioDevice`, `Event`, `Param`" rather than just an
+arrow). Answers: what are the parts, and what passes between them.
+
+### 2. Concept map
+
+Traits and core types only, layered by abstraction level, with
+`implements`, `adapts`, `owns`, and `generic_over` edges. Implementor sets
+collapse to counted groups. Answers: what are the key abstractions and how
+do they stack. For synth4, the hoped-for core:
+
+```
+ [Sample]  [MathKernel]                       synth4-core
+     \        /
+  [SampleProcessor<N>] [Source<N>] [RunProcessor<N>]    synth4-dsp
+     |  (22 impls)       (44 impls)
+     |  adapts
+  [AudioDevice] ----owns---- [Params / Automatable]
+     |  (48 impls)       \__ implemented by [PolySynth] -- owns --> [Voice]
+     |  owned by
+  [ProcessNode]
+     |  owns many
+  [RtParallelEngine] <--rtrb PreparedUpdate-- [EngineHandle]
+     ^                                            ^
+  [Graph] (topology only)                   [AudioBackend]
+```
+
+### 3. Execution view
+
+Swimlanes, one per context (control thread, RT audio thread, sandbox child
+process, GUI thread), with the top-ranked fns and types inside each lane and
+channels as labeled arrows between lanes. The lifecycle table for each
+extension trait hangs off it. Answers: what runs where, and what crosses
+threads. This is the view nothing else gives, and probably the biggest win
+for synth4, whose hardest invariants (zero allocation on the RT thread,
+garbage returned to control) are about time and threads.
+
+### 4. Ownership tree
+
+Pick a root type (`RtParallelEngine`, `PolySynth`, `LiveDocument`) and
+show its `owns` closure as a collapsible tree with multiplicities
+(`Vec<ProcessNode>`, `[Slot; N]`, `Box<dyn AudioDevice>`) and sharing
+(`Arc`) marked. Primitive and private-helper fields are folded. Answers:
+what does this thing hold, at runtime, in memory.
+
+### 5. Call spine
+
+From an entry point, the call tree with only calls that cross a module or
+crate boundary or dispatch through a ranked trait. A 40-deep stack becomes
+six lines. Answers: what happens, in order, when X runs.
+
+### Later: architecture diff
+
+The same graph from two commits, rendered as a diff: new and removed
+abstractions, new crate edges, a type that started crossing threads, a
+trait that gained its first implementor outside its crate. For someone
+directing agents rather than writing code, "what changed in the shape of the
+system this week" may be the most useful view of all, and it is cheap once
+`arch.json` exists.
+
+
+## Agent-readable output
+
+`arch.json` plus a markdown rendering (`arch.md`: ranked abstractions,
+one-line roles from doc comments, contexts and channels) is also useful for
+agents. It is a compact, current map to hand a new session, and it can be
+diffed against the hand-written design docs to find drift.
+
+
+## Configuration
+
+Inference first, override second. An optional `rmx-arch.toml` at the
+workspace root:
+
+```toml
+[contexts]
+"synth4_engine::rt_parallel_engine::RtParallelEngine::process" = "RT audio"
+
+[pin]       # Always shown.
+types = ["synth4_core::TimeInfo"]
+
+[hide]      # Never shown.
+crates = ["synth4-ratetest", "synth4-integration-tests"]
+```
+
+The goal is that synth4 needs none of it, and that whatever it does need
+tells us which heuristic to fix.
+
+
+## Fit in rustmax
+
+- New module or crate `rustmax-arch` that takes the code browser's prepared
+  index (`rustmax_codebrowser::prepare` output, which already joins SCIP
+  and rustdoc JSON) and builds `arch.json`. Requires `--rustdoc`; private
+  items are essential.
+- Views render into the code browser's site under `_rmx/arch/`, plus
+  `rustmax arch [WORKSPACE] --format json|md` for the data alone.
+- Layout: extend the in-house layered layout from `graph.rs` (Sugiyama-style
+  with crossing reduction) for the system and concept maps; swimlanes and
+  trees are simple enough to lay out directly. No graphviz.
+- Client JS stays small and works from `file://`, like the browser's.
+
+
+## Phases
+
+1. **Facts and ranking, no pictures.** Build `arch.json` for synth4; print
+   the top 50 abstractions with scores and reasons. Tune weights until the
+   list matches design.md's crate map and trait list. This is where most of
+   the judgment lives, so it goes first and iterates fast.
+2. **Concept map.** Adapter detection and implementor collapsing. Done when
+   the processing-model diagram appears unprompted.
+3. **Execution view.** Context roots, propagation, channels. Done when the
+   control/RT split, the two `rtrb` rings, and the sandbox process appear.
+4. **System map** with labeled edges and subsystem grouping, and the
+   **ownership tree**.
+5. Call spine, `arch.md`, architecture diff, config overrides.
+
+
+## Risks and open questions
+
+- **Ranking may be wrong for reasons that are hard to tune.** Mitigation:
+  phase 1 is text-only and cheap, and every ranked node shows *why* it
+  ranked (e.g. "used by 9 crates, 48 implementors").
+- **rustdoc JSON for 28 crates on nightly is slow.** The code browser's
+  run took about 90 s on rustmax; synth4 is bigger. Caching per crate keyed
+  on source hash may be needed.
+- **Context propagation through closures and trait objects.** Closures
+  passed to `thread::spawn` are inside the spawning fn's span, so their
+  calls get attributed to the spawner. Closure spans need separating, and
+  SCIP's locals may help.
+- **Macros.** CLAP entry points and `#[derive]` impls come from macros;
+  spans point at the invocation. Fine for ranking, odd for call spines.
+- **Generic code reaches everything.** `Oversample<P: SampleProcessor>`
+  links to every processor. Edges through generic parameters should
+  attach to the trait, not to every possible instantiation.
+- **Whether an LLM belongs in the loop.** Naming clusters and writing
+  one-line captions for contexts is something a model does well and
+  heuristics do badly. Keep the extraction and ranking deterministic, and
+  consider an optional captioning pass later, cached in the output.
