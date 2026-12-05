@@ -117,7 +117,7 @@ fn kind_label(kind: NodeKind) -> &'static str {
     }
 }
 
-fn reasons(node: &Node) -> String {
+pub(super) fn reasons(node: &Node) -> String {
     let m = &node.metrics;
     let mut parts = Vec::new();
     if m.user_crates > 0 {
@@ -142,7 +142,7 @@ fn reasons(node: &Node) -> String {
 }
 
 /// The directory of a file, which groups a family's members.
-fn family_dir(file: &str) -> String {
+pub(super) fn family_dir(file: &str) -> String {
     file.rsplit_once('/').map(|(d, _)| d).unwrap_or("").to_string()
 }
 

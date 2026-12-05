@@ -9,9 +9,11 @@ crosses between threads, in what order things are called).
 The MVP target is `brson/synth4`: 28 crates, roughly 200k lines, written
 mostly by agents, with a hand-written `botdocs/design.md` to check against.
 
-Status: phase 1 (facts and ranking, text output) is implemented as
-`rustmax arch [WORKSPACE] [--scip INDEX] [--top N] [--json PATH]`, in
-`crates/rustmax-codebrowser/src/arch/`. Later phases are proposals.
+Status: phases 1 (facts and ranking) and 2 (concept map) are implemented
+as `rustmax arch [WORKSPACE] [--scip INDEX] [-o DIR] [--report [N]]`, in
+`crates/rustmax-codebrowser/src/arch/`. It writes `index.html` (the
+concept map) and `arch.json` (the whole graph) to `target/rmxarch`, and
+with `--report` prints the ranked text report. Later phases are proposals.
 
 
 ## Implementation notes
@@ -50,6 +52,35 @@ Status: phase 1 (facts and ranking, text output) is implemented as
   leads the components.
 - On synth4: SCIP takes 82 s; the first rustdoc pass about 4 minutes,
   later passes about 30 s. 1,782 nodes, 10,133 edges.
+
+- The concept map (`arch/view.rs`, `assets/arch.css`, `assets/arch.js`) is
+  one self-contained page that works from `file://`. It shows the top 10
+  traits, 14 components and 8 data types, leaving out `Copy` traits.
+  Implementors of a shown trait that are not shown collapse into a family
+  box when there are at least three. Edges: implements, adapts, owns,
+  shares, supertraits, and a trait's signature types (bounds and
+  signatures only from traits, and only where no owns, shares, implements,
+  or adapts edge joins the pair). Uses edges are drawn but hidden by
+  default.
+- Layering puts owners above what they hold, implementors above their
+  traits, a trait above the traits adapted to it, and a trait above its
+  signature types. Cycles are broken by depth-first search in rank order,
+  the edge closing a cycle left out of the layering. The layout is
+  `graph::layered`, the crate graph's layout generalized to box widths,
+  unlayered edges, and wrapping rows wider than 1400 px.
+- Selecting a box fades all but it and its neighbors and fills a side
+  panel: path, crate, location, summary, why it ranked, and its relations
+  by kind in both directions (up to 16 each), shown ones clickable on the
+  map. A table of the top 150 ranked nodes sits under the map.
+- Colors are the first three categorical slots of the dataviz skill's
+  reference palette (trait blue, component orange, data aqua), validated
+  in light and dark. Aqua is under 3:1 on the light surface, so every box
+  also names its role in text. Edge kinds differ by line and marker, not
+  color.
+- Nodes link to `target/rmxbrowse` source pages if that site exists.
+- To look at the page headless: Playwright's Chromium through `uv`
+  (`uv run --with playwright python -m playwright install chromium`, then
+  a short script that loads the page and screenshots it).
 
 
 ## Phase 1 results on synth4
@@ -371,3 +402,20 @@ tells us which heuristic to fix.
   one-line captions for contexts is something a model does well and
   heuristics do badly. Keep the extraction and ranking deterministic, and
   consider an optional captioning pass later, cached in the output.
+
+
+## Phase 2 results on synth4
+
+The map reads top-down as the processing model: `RtParallelEngine` and
+`EngineHandle` over `GarbagePacket` and `PreparedUpdate`, over
+`ProcessNode`, over `AudioDevice` with "25 more implementors" beside it,
+with `SampleProcessor` and `Source` adapted to it below, and
+`AudioConfig` and `ProcessContext` under it as its signature types.
+
+Still off:
+
+- Row ordering. Barycenter sweeps run before rows wrap, so adapter edges
+  (`SampleProcessor`, `Source` to `AudioDevice`) cross much of the map.
+- The math-kernel components (`ControlMath`, `AudioMath`, `LibmMath`) and
+  `RecyclingCache` take room the map could give to the device layer.
+- No crate grouping on the map; crates appear only in box subtitles.

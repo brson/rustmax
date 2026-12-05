@@ -72,7 +72,7 @@ impl<'a> Builder<'a> {
         x.run();
     }
 
-    pub fn finish(mut self) -> Arch {
+    pub fn finish(mut self, target_directory: std::path::PathBuf) -> Arch {
         let resolve = |sym: SymId| -> Option<NodeId> {
             let owner = self.member_owner.get(&sym).copied().unwrap_or(sym);
             self.by_sym.get(&owner).copied()
@@ -118,7 +118,7 @@ impl<'a> Builder<'a> {
             edges.into_iter().map(|((from, to, kind), count)| Edge { from, to, kind, count }).collect();
         edges.sort_by_key(|e| (e.from, e.to, e.kind));
         let crates = self.crates.into_iter().map(|(name, (summary, _))| CrateInfo { name, summary }).collect();
-        Arch { crates, nodes: self.nodes, edges }
+        Arch { target_directory, crates, nodes: self.nodes, edges }
     }
 }
 

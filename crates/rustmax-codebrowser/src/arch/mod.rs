@@ -10,14 +10,16 @@
 mod facts;
 mod rank;
 mod report;
+mod view;
 
 use crate::index::{self, Index};
 use crate::metadata::Metadata;
 use rmx::prelude::*;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub use report::report;
+pub use view::Budget;
 
 /// Options for analyzing a workspace.
 #[derive(Debug, Clone)]
@@ -31,6 +33,8 @@ pub struct Config {
 /// The architecture graph of a workspace.
 #[derive(Debug, Serialize)]
 pub struct Arch {
+    #[serde(skip)]
+    pub target_directory: PathBuf,
     pub crates: Vec<CrateInfo>,
     /// Sorted by score, highest first.
     pub nodes: Vec<Node>,
@@ -148,9 +152,31 @@ pub fn analyze(config: &Config) -> AnyResult<Arch> {
         builder.add_crate(krate, is_lib);
         Ok(())
     })?;
-    let mut arch = builder.finish();
+    let mut arch = builder.finish(metadata.target_directory.clone());
     rank::rank(&mut arch);
     Ok(arch)
+}
+
+/// Write the concept map and the graph as JSON to `output`, by default `target/rmxarch`.
+///
+/// Nodes link to their source in a code browser site
+/// if one has been built in its default place, `target/rmxbrowse`.
+/// Returns the output directory.
+pub fn write_site(arch: &Arch, output: Option<&Path>, budget: Budget) -> AnyResult<PathBuf> {
+    let output = output.map(Path::to_path_buf).unwrap_or_else(|| arch.target_directory.join("rmxarch"));
+    let browser = arch.target_directory.join("rmxbrowse");
+    let source_base = browser.join("_rmx").join("browse.js").exists().then(|| {
+        if output == arch.target_directory.join("rmxarch") {
+            "../rmxbrowse/".to_string()
+        } else {
+            format!("file://{}/", browser.display())
+        }
+    });
+    view::write(arch, &output, budget, source_base.as_deref())?;
+    let json = output.join("arch.json");
+    std::fs::write(&json, rmx::serde_json::to_string_pretty(arch)?)
+        .with_context(|| format!("failed to write {}", json.display()))?;
+    Ok(output)
 }
 
 /// The first sentence of some docs, on one line.

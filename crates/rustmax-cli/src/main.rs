@@ -336,12 +336,12 @@ struct CliCmdArch {
     /// Use an existing SCIP index instead of running `rust-analyzer scip`.
     #[arg(long)]
     scip: Option<std::path::PathBuf>,
-    /// How many of the highest-ranked abstractions to report.
-    #[arg(long, default_value_t = 40)]
-    top: usize,
-    /// Also write the whole graph as JSON to this file.
-    #[arg(long, value_name = "PATH")]
-    json: Option<std::path::PathBuf>,
+    /// Output directory for the concept map and `arch.json`. Defaults to `rmxarch` in the target directory.
+    #[arg(short, long)]
+    output: Option<std::path::PathBuf>,
+    /// Also print a text report, with this many of the highest-ranked nodes of each role.
+    #[arg(long, value_name = "N", num_args = 0..=1, default_missing_value = "15")]
+    report: Option<usize>,
 }
 
 /// Source browser options shared by `browse` and `rmxdoc-browse`.
@@ -952,12 +952,12 @@ impl CliCmdArch {
     fn run(&self) -> AnyResult<()> {
         let config = rustmax_codebrowser::arch::Config { workspace: self.workspace.clone(), scip: self.scip.clone() };
         let arch = rustmax_codebrowser::arch::analyze(&config)?;
-        if let Some(path) = &self.json {
-            std::fs::write(path, serde_json::to_string_pretty(&arch)?)
-                .with_context(|| format!("failed to write {}", path.display()))?;
-            eprintln!("Wrote {} nodes and {} edges to {}.", arch.nodes.len(), arch.edges.len(), path.display());
+        if let Some(top) = self.report {
+            print!("{}", rustmax_codebrowser::arch::report(&arch, top));
         }
-        print!("{}", rustmax_codebrowser::arch::report(&arch, self.top));
+        let output = rustmax_codebrowser::arch::write_site(&arch, self.output.as_deref(), default())?;
+        println!("Analyzed {} nodes and {} edges.", arch.nodes.len(), arch.edges.len());
+        println!("Open {}/index.html to view.", output.display());
         Ok(())
     }
 }

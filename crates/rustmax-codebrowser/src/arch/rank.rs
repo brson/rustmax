@@ -248,6 +248,7 @@ mod tests {
         // `Device` is implemented in two crates and used by a third;
         // `helper` is used only from its own crate.
         let mut arch = Arch {
+            target_directory: Default::default(),
             crates: Vec::new(),
             nodes: vec![
                 node("helper", NodeKind::Function, "core"),

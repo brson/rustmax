@@ -36,14 +36,43 @@ pub struct Layout {
 }
 
 pub fn layout(nodes: &[Node], edges: &[Edge]) -> Layout {
-    let n = nodes.len();
+    let widths: Vec<f64> = nodes
+        .iter()
+        .map(|node| node.name.chars().count() as f64 * CHAR_WIDTH + 2.0 * NODE_PADDING)
+        .collect();
+    let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+    let edges: Vec<LayerEdge> =
+        edges.iter().map(|e| LayerEdge { from: e.from, to: e.to, layered: !e.dev }).collect();
+    layered(&widths, &names, &edges, NODE_HEIGHT, V_GAP, None)
+}
 
-    // Longest path to a sink over non-dev edges. Cargo forbids cycles among
-    // those, so this settles within `n` rounds.
+/// An edge for [`layered`]: `from` is placed above `to` if `layered`.
+/// Other edges only pull their ends together within rows.
+pub struct LayerEdge {
+    pub from: usize,
+    pub to: usize,
+    pub layered: bool,
+}
+
+/// Lay out boxes of the given widths in rows, every layered edge pointing down.
+///
+/// The layered edges must be acyclic. Rows start in the order of `keys`.
+/// Rows wider than `max_width` wrap onto further rows, in order.
+pub fn layered(
+    widths: &[f64],
+    keys: &[&str],
+    edges: &[LayerEdge],
+    node_height: f64,
+    v_gap: f64,
+    max_width: Option<f64>,
+) -> Layout {
+    let n = widths.len();
+
+    // Longest path to a sink over layered edges, which settles within `n` rounds.
     let mut depth = vec![0usize; n];
     for _ in 0..n {
         let mut changed = false;
-        for e in edges.iter().filter(|e| !e.dev && e.from != e.to) {
+        for e in edges.iter().filter(|e| e.layered && e.from != e.to) {
             if depth[e.from] < depth[e.to] + 1 {
                 depth[e.from] = depth[e.to] + 1;
                 changed = true;
@@ -55,16 +84,12 @@ pub fn layout(nodes: &[Node], edges: &[Edge]) -> Layout {
     }
     let max_depth = depth.iter().copied().max().unwrap_or(0);
     let mut rows: Vec<Vec<usize>> = vec![Vec::new(); max_depth + 1];
-    let mut by_name: Vec<usize> = (0..n).collect();
-    by_name.sort_by(|a, b| nodes[*a].name.cmp(&nodes[*b].name));
-    for i in by_name {
+    let mut by_key: Vec<usize> = (0..n).collect();
+    by_key.sort_by(|a, b| keys[*a].cmp(keys[*b]));
+    for i in by_key {
         rows[max_depth - depth[i]].push(i);
     }
 
-    let widths: Vec<f64> = nodes
-        .iter()
-        .map(|node| node.name.chars().count() as f64 * CHAR_WIDTH + 2.0 * NODE_PADDING)
-        .collect();
     let row_width = |row: &[usize]| {
         row.iter().map(|i| widths[*i]).sum::<f64>() + H_GAP * row.len().saturating_sub(1) as f64
     };
@@ -113,9 +138,37 @@ pub fn layout(nodes: &[Node], edges: &[Edge]) -> Layout {
         }
     }
 
+    if let Some(max) = max_width {
+        let mut wrapped = Vec::new();
+        for row in rows {
+            let mut line: Vec<usize> = Vec::new();
+            for i in row {
+                if !line.is_empty() && row_width(&line) + H_GAP + widths[i] > max {
+                    wrapped.push(std::mem::take(&mut line));
+                }
+                line.push(i);
+            }
+            wrapped.push(line);
+        }
+        rows = wrapped;
+        let total_width = rows.iter().map(|r| row_width(r)).fold(0.0, f64::max);
+        for row in &rows {
+            let mut left = MARGIN + (total_width - row_width(row)) / 2.0;
+            for i in row {
+                x[*i] = left;
+                left += widths[*i] + H_GAP;
+            }
+        }
+        return finish(&rows, &x, widths, total_width, node_height, v_gap);
+    }
+    finish(&rows, &x, widths, total_width, node_height, v_gap)
+}
+
+fn finish(rows: &[Vec<usize>], x: &[f64], widths: &[f64], total_width: f64, node_height: f64, v_gap: f64) -> Layout {
+    let n = widths.len();
     let mut boxes = vec![(0.0, 0.0, 0.0); n];
     for (r, row) in rows.iter().enumerate() {
-        let y = MARGIN + r as f64 * (NODE_HEIGHT + V_GAP);
+        let y = MARGIN + r as f64 * (node_height + v_gap);
         for &i in row {
             boxes[i] = (x[i], y, widths[i]);
         }
@@ -123,7 +176,7 @@ pub fn layout(nodes: &[Node], edges: &[Edge]) -> Layout {
     Layout {
         boxes,
         width: total_width + 2.0 * MARGIN,
-        height: rows.len() as f64 * (NODE_HEIGHT + V_GAP) - V_GAP + 2.0 * MARGIN,
+        height: rows.len() as f64 * (node_height + v_gap) - v_gap + 2.0 * MARGIN,
     }
 }
 
