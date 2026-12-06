@@ -7,7 +7,7 @@
 //! mapping members (methods, fields, variants) to the item that owns them.
 
 use super::exec::{self, Endpoint};
-use super::{Arch, CrateDep, CrateInfo, Edge, EdgeKind, Field, Node, NodeId, NodeKind, Role, first_sentence};
+use super::{Arch, CrateDep, CrateInfo, Edge, Overrides, EdgeKind, Field, Node, NodeId, NodeKind, Role, first_sentence};
 use crate::index::{Index, SymId, Target};
 use crate::metadata::Metadata;
 use crate::rustdoc::Matcher;
@@ -49,17 +49,24 @@ pub struct Builder<'a> {
     exec: exec::Facts,
     /// Each type's fields.
     field_details: HashMap<SymId, Vec<RawField>>,
+    overrides: Overrides,
+    /// The hidden paths and context names that matched something, to warn of those that did not.
+    used_overrides: HashSet<String>,
 }
 
 impl<'a> Builder<'a> {
-    pub fn new(metadata: &Metadata, index: &'a Index) -> AnyResult<Builder<'a>> {
+    pub fn new(metadata: &Metadata, index: &'a Index, overrides: Overrides) -> AnyResult<Builder<'a>> {
         let members = metadata.members();
         let mut dirs = Vec::new();
         for package in &members {
             dirs.push((package.rel_dir(&metadata.workspace_root)?, package.name.clone()));
         }
         let owners = Owners::new(dirs.iter().map(|(d, n)| (d.as_str(), n.as_str())));
-        let crates = members.iter().map(|p| (p.name.clone(), (None, false))).collect();
+        let crates = members
+            .iter()
+            .filter(|p| !overrides.hide.crates.contains(&p.name))
+            .map(|p| (p.name.clone(), (None, false)))
+            .collect();
         Ok(Builder {
             index,
             owners,
@@ -75,7 +82,24 @@ impl<'a> Builder<'a> {
             workspace_root: metadata.workspace_root.clone(),
             exec: default(),
             field_details: HashMap::new(),
+            overrides,
+            used_overrides: HashSet::new(),
         })
+    }
+
+    /// Whether an item is hidden by the overrides, by its symbol and the file it is in.
+    fn hidden(&mut self, sym: SymId, file: &str) -> bool {
+        if self.owners.owner(file).is_some_and(|c| !self.crates.contains_key(c)) {
+            return true;
+        }
+        let path = self.index.symbols[sym as usize].display_path();
+        match self.overrides.hiding(&path) {
+            Some(prefix) => {
+                self.used_overrides.insert(prefix.to_string());
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn add_crate(&mut self, krate: &Crate, is_lib: bool) {
@@ -115,7 +139,7 @@ impl<'a> Builder<'a> {
                 let Some(to) = resolve(sym) else { continue };
                 let user = owner_by_line.get(occ.line as usize).copied().flatten().and_then(resolve);
                 let to_crate = &self.nodes[to as usize].krate;
-                if user.is_some() && !file_crate.is_empty() && file_crate != to_crate {
+                if user.is_some() && self.crates.contains_key(file_crate) && file_crate != to_crate {
                     crate_deps.entry((file_crate.to_string(), to_crate.clone())).or_default().insert(to);
                 }
                 match user {
@@ -154,14 +178,26 @@ impl<'a> Builder<'a> {
             edges.into_iter().map(|((from, to, kind), count)| Edge { from, to, kind, count }).collect();
         edges.sort_by_key(|e| (e.from, e.to, e.kind));
 
-        let exec::Built { exec, node_contexts, homes } = exec::build(exec::Input {
+        let exec::Built { exec, node_contexts, homes, used_names } = exec::build(exec::Input {
             facts: std::mem::take(&mut self.exec),
             index: self.index,
             workspace_root: &self.workspace_root,
             nodes: &self.nodes,
             edges: &edges,
             resolve: &resolve,
+            overrides: &self.overrides,
         })?;
+        self.used_overrides.extend(used_names);
+        for prefix in &self.overrides.hide.paths {
+            if !self.used_overrides.contains(prefix) {
+                eprintln!("warning: {}: no item under hidden path `{prefix}`", Overrides::FILE);
+            }
+        }
+        for name in self.overrides.contexts.keys() {
+            if !self.used_overrides.contains(name) {
+                eprintln!("warning: {}: no context enters or is started by `{name}`", Overrides::FILE);
+            }
+        }
         for ((node, contexts), home) in self.nodes.iter_mut().zip(node_contexts).zip(homes) {
             node.contexts = contexts;
             node.context = home;
@@ -222,7 +258,11 @@ impl Extractor<'_, '_, '_> {
         }
 
         for (id, item) in &krate.index {
-            if self.m.location(id).is_none() {
+            let Some(loc) = self.m.location(id) else { continue };
+            // Impls are judged by their self type, in `impl_block`.
+            if let Some(sym) = self.m.symbol(id)
+                && self.b.hidden(sym, &loc.path)
+            {
                 continue;
             }
             if let ItemEnum::Function(f) = &item.inner
@@ -513,6 +553,11 @@ impl Extractor<'_, '_, '_> {
         };
         // A blanket impl over a workspace trait belongs to the trait.
         let Some(owner) = self_sym.or(trait_sym) else { return };
+        if let Some(loc) = self.m.location(id)
+            && self.b.hidden(owner, &loc.path)
+        {
+            return;
+        }
         if derived {
             return;
         }

@@ -14,8 +14,10 @@ INDEX] [-o DIR] [--report [N]]`, in `crates/rustmax-codebrowser/src/arch/`.
 It writes to `target/rmxarch`: `system.html` (system map), `index.html`
 (concept map), `exec.html` (execution view), `own.html` (ownership trees),
 `arch.md` (all of it as markdown, for agents and diffs), and `arch.json`
-(the whole graph). `--md` prints `arch.md`; `--report` prints the ranked
-text report used for tuning. The rest of phase 5 is a proposal.
+(the whole graph). `--md` prints `arch.md`; `--diff-from OLD/arch.json`
+prints what changed since an earlier run; `--report` prints the ranked
+text report used for tuning. `rmx-arch.toml` at the workspace root hides
+items and names contexts. Of phase 5, the call spine is not done.
 
 
 ## Implementation notes
@@ -548,3 +550,43 @@ where they start, channels between contexts, and trait lifecycles. About
 It has no scores, and node order breaks score ties by path, so two runs on
 the same code give the same file and a diff between commits shows only
 changes in the architecture.
+
+
+## Architecture diff
+
+`arch/diff.rs`, `rustmax arch --diff-from OLD/arch.json`. Reads the old
+graph (before this run overwrites it), analyzes, and prints markdown.
+Items match by path, crates by name, contexts by `key` (kind and the
+function starting it), so rank shifts, renumbering and renames are not
+changes. Reported: crates and crate dependencies; items entering or
+leaving the key set (new, now key, removed, no longer key); implementors
+and adapters of key traits, and crates a key trait newly reaches; fields
+of key types added, removed or retyped; contexts added, removed or
+renamed; contexts key types run in; channels; and lifecycle callers of
+key traits. Contexts added or removed wholesale are reported once, not
+again on every type that runs in them.
+
+To diff against an earlier commit, analyze it in a separate checkout (it
+needs its own SCIP index and rustdoc run) and pass its `arch.json`.
+`arch.json` written before contexts had keys does not load.
+
+## Overrides: `rmx-arch.toml`
+
+`Overrides` in `arch/mod.rs`. `[hide] paths` drops items whose path
+begins with a prefix (generic arguments ignored), with their members and
+the contexts they start; `[hide] crates` drops packages. `[contexts]`
+names a context by the path of a function it enters or of the one that
+starts it; `caller` names the caller's context. Prefixes and names that
+match nothing are warned about. For synth4:
+
+```toml
+[hide]
+paths = ["synth4_cli::dsp_report::tests", "synth4_sandbox::device::spawn_threaded"]
+
+[contexts]
+"synth4_backend::driver::DriverCallback::process" = "audio thread"
+caller = "control thread"
+```
+
+This removes `SyncedByReset` and the sandbox test thread, so DSP types no
+longer show a third context.

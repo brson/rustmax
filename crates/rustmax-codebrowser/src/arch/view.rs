@@ -75,11 +75,7 @@ pub fn write(arch: &Arch, dir: &Path, budget: Budget, source_base: Option<&str>)
 }
 
 fn select(arch: &Arch, budget: Budget) -> Map {
-    let mut items = Vec::new();
-    for (role, count) in [(Role::Trait, budget.traits), (Role::Component, budget.components), (Role::Data, budget.data)] {
-        let chosen = arch.nodes.iter().enumerate().filter(|(_, n)| n.role == role && !n.copy).take(count);
-        items.extend(chosen.map(|(id, _)| Item::Node(id as NodeId)));
-    }
+    let mut items: Vec<Item> = arch.key_nodes(budget).into_iter().map(Item::Node).collect();
     let index: HashMap<NodeId, usize> = items
         .iter()
         .enumerate()

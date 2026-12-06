@@ -14,10 +14,10 @@
 //! Channels are found by type: fields and parameters holding the ends of a queue,
 //! and types that map shared memory.
 
-use super::{Edge, EdgeKind, Node, NodeId};
+use super::{Edge, EdgeKind, Node, NodeId, Overrides};
 use crate::index::{Index, SymId, Target};
 use rmx::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use syn::spanned::Spanned;
@@ -50,7 +50,7 @@ pub(super) struct Endpoint {
 }
 
 /// The execution side of the architecture.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Exec {
     /// The caller's context first, then the rest by how much they run.
     pub contexts: Vec<Context>,
@@ -59,8 +59,11 @@ pub struct Exec {
     pub lifecycles: Vec<Lifecycle>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Context {
+    /// What identifies the context from one run to the next, whatever its name:
+    /// its kind and the function starting it.
+    pub key: String,
     pub name: String,
     pub kind: ContextKind,
     /// The function that starts it, like `std::thread::spawn`.
@@ -76,7 +79,7 @@ pub struct Context {
     pub reach: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContextKind {
     /// Whatever thread calls into the workspace's code.
@@ -100,7 +103,7 @@ impl ContextKind {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Channel {
     pub kind: ChannelKind,
     /// The channel's module, or for shared memory, "shared memory".
@@ -113,21 +116,21 @@ pub struct Channel {
     pub receivers: Vec<NodeId>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelKind {
     Queue,
     SharedMemory,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Lifecycle {
     #[serde(rename = "trait")]
     pub trait_: NodeId,
     pub methods: Vec<LifecycleMethod>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct LifecycleMethod {
     pub name: String,
     /// Whether it takes `self`, as the steps of an object's lifecycle do.
@@ -215,6 +218,7 @@ pub(super) struct Input<'a> {
     pub nodes: &'a [Node],
     pub edges: &'a [Edge],
     pub resolve: &'a dyn Fn(SymId) -> Option<NodeId>,
+    pub overrides: &'a Overrides,
 }
 
 /// What [`build`] finds: contexts and channels, and for each node,
@@ -223,13 +227,16 @@ pub(super) struct Built {
     pub exec: Exec,
     pub node_contexts: Vec<Vec<u32>>,
     pub homes: Vec<Option<u32>>,
+    /// The context names from the overrides that were used.
+    pub used_names: Vec<String>,
 }
 
 /// Each trait's methods: name, symbol, and whether it takes `self`.
 type TraitMethods = Vec<(String, SymId, bool)>;
 
 pub(super) fn build(input: Input) -> AnyResult<Built> {
-    let Input { facts, index, workspace_root, nodes, edges, resolve } = input;
+    let Input { facts, index, workspace_root, nodes, edges, resolve, overrides } = input;
+    let mut used_names = Vec::new();
     let fn_set: HashSet<SymId> = facts
         .fn_spans
         .values()
@@ -332,8 +339,13 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
     }
 
     // Keep the contexts that run some workspace code, and processes. Context 0 is the caller's.
+    let caller_name = overrides.contexts.get("caller").cloned();
+    if caller_name.is_some() {
+        used_names.push("caller".to_string());
+    }
     let mut contexts = vec![Context {
-        name: "caller".to_string(),
+        key: "caller".to_string(),
+        name: caller_name.unwrap_or_else(|| "caller".to_string()),
         kind: ContextKind::Caller,
         via: None,
         spawner: None,
@@ -352,11 +364,27 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
         let entries: Vec<String> = entry_fns.iter().map(|f| short_path(index, *f)).collect();
         let via = short_path(index, site.via);
         let spawner = resolve(site.caller);
-        let name = match &entries[..] {
-            [only] => only.clone(),
-            _ => format!("{} in {}", site.kind.name(), short_path(index, site.caller)),
+        // A name from the overrides, by an entry or the function starting the context.
+        let given = entry_fns.iter().chain([&site.caller]).find_map(|f| {
+            let path = index.symbols[*f as usize].display_path();
+            overrides.context_name(&path).map(|name| (super::without_generics(&path), name))
+        });
+        let name = match (given, &entries[..]) {
+            (Some((key, name)), _) => {
+                used_names.push(key);
+                name.to_string()
+            }
+            (None, [only]) => only.clone(),
+            (None, _) => format!("{} in {}", site.kind.name(), short_path(index, site.caller)),
         };
+        let mut key = format!("{} {}", site.kind.name(), super::without_generics(&index.symbols[site.caller as usize].display_path()));
+        // Several contexts started in one function are told apart by order.
+        let same = contexts.iter().filter(|c| c.key == key || c.key.starts_with(&format!("{key} #"))).count();
+        if same > 0 {
+            key = format!("{key} #{}", same + 1);
+        }
         contexts.push(Context {
+            key,
             name,
             kind: site.kind,
             via: Some(via),
@@ -544,7 +572,7 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
         }
     }
 
-    Ok(Built { exec: Exec { contexts, channels, lifecycles }, node_contexts, homes: home })
+    Ok(Built { exec: Exec { contexts, channels, lifecycles }, node_contexts, homes: home, used_names })
 }
 
 /// Pair channel ends by family and item type.

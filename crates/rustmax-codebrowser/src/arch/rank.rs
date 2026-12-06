@@ -6,11 +6,11 @@
 //! and centrality in the graph as a whole.
 
 use super::{Arch, EdgeKind, NodeKind, Role};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// The measurements behind a node's score.
-#[derive(Debug, Default, Clone, Serialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Metrics {
     /// Other crates whose items relate to this one in any way.
     pub user_crates: u32,

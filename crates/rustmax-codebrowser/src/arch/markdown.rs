@@ -84,15 +84,10 @@ fn subsystems(arch: &Arch, w: &mut String) {
 
 fn abstractions(arch: &Arch, budget: Budget, w: &mut String) {
     writeln!(w, "## Key abstractions\n").unwrap();
-    for (role, count, title) in [
-        (Role::Trait, budget.traits, "Traits"),
-        (Role::Component, budget.components, "Components"),
-        (Role::Data, budget.data, "Data"),
-    ] {
+    for (role, title) in [(Role::Trait, "Traits"), (Role::Component, "Components"), (Role::Data, "Data")] {
         writeln!(w, "### {title}\n").unwrap();
-        let chosen = arch.nodes.iter().enumerate().filter(|(_, n)| n.role == role && !n.copy).take(count);
-        for (id, node) in chosen {
-            let id = id as NodeId;
+        for id in arch.key_nodes(budget).into_iter().filter(|id| arch.nodes[*id as usize].role == role) {
+            let node = &arch.nodes[id as usize];
             write!(w, "- `{}` in `{}` (`{}:{}`)", node.name, node.krate, node.file, node.line + 1).unwrap();
             if let Some(summary) = &node.summary {
                 write!(w, ": {summary}").unwrap();
@@ -166,7 +161,7 @@ fn execution(arch: &Arch, w: &mut String) {
             continue;
         }
         match ctx.kind {
-            ContextKind::Caller => write!(w, "- caller: code nothing in the workspace starts").unwrap(),
+            ContextKind::Caller => write!(w, "- {}: code nothing in the workspace starts", ctx.name).unwrap(),
             kind => {
                 write!(w, "- {}: {}", ctx.name, kind.name()).unwrap();
                 if let Some(via) = &ctx.via {

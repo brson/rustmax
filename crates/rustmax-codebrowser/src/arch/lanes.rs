@@ -225,7 +225,7 @@ fn lane_heading(arch: &Arch, lane: &Lane) -> (String, String) {
         Some(c) => {
             let ctx = &arch.exec.contexts[c as usize];
             match ctx.kind {
-                ContextKind::Caller => ("caller".to_string(), "not started by the workspace".to_string()),
+                ContextKind::Caller => (ctx.name.clone(), "not started by the workspace".to_string()),
                 kind => {
                     let via = ctx.via.as_deref().map(|v| format!(" via {v}")).unwrap_or_default();
                     (ctx.name.clone(), format!("{}{via}", kind.name()))

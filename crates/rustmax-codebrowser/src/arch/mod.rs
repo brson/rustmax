@@ -7,6 +7,7 @@
 //! Then ranks the nodes, so the few that matter can be shown
 //! and the rest hidden. See `botdocs/arch-viewer.md`.
 
+mod diff;
 mod exec;
 mod facts;
 mod lanes;
@@ -20,10 +21,12 @@ mod view;
 use crate::index::{self, Index};
 use crate::metadata::Metadata;
 use rmx::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub use exec::{Channel, ChannelKind, Context, ContextKind, Exec, Lifecycle};
+pub use diff::diff;
 pub use markdown::markdown;
 pub use report::report;
 pub use view::Budget;
@@ -37,8 +40,82 @@ pub struct Config {
     pub scip: Option<PathBuf>,
 }
 
+/// Corrections to the inference, from `rmx-arch.toml` at the workspace root.
+///
+/// ```toml
+/// [hide]
+/// # Items left out, with everything inside them and any contexts they start.
+/// paths = ["synth4_cli::dsp_report::tests", "synth4_sandbox::device::spawn_threaded"]
+/// crates = ["synth4-integration-tests"]
+///
+/// [contexts]
+/// # Names for contexts, by the path of the function they enter or of the one that starts them.
+/// "synth4_backend::driver::DriverCallback::process" = "audio thread"
+/// caller = "control thread"
+/// ```
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Overrides {
+    pub hide: Hide,
+    pub contexts: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Hide {
+    /// Item paths, each hiding the item and everything whose path it begins.
+    pub paths: Vec<String>,
+    /// Package names.
+    pub crates: Vec<String>,
+}
+
+impl Overrides {
+    pub const FILE: &str = "rmx-arch.toml";
+
+    /// Read the overrides in a workspace root, if it has any.
+    pub fn load(workspace_root: &Path) -> AnyResult<Option<Overrides>> {
+        let path = workspace_root.join(Overrides::FILE);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let text = std::fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
+        let overrides = rmx::toml::from_str(&text).with_context(|| format!("failed to parse {}", path.display()))?;
+        Ok(Some(overrides))
+    }
+
+    /// The hidden path prefix covering an item path, if any.
+    fn hiding(&self, path: &str) -> Option<&str> {
+        let path = without_generics(path);
+        self.hide
+            .paths
+            .iter()
+            .map(String::as_str)
+            .find(|p| path == *p || path.strip_prefix(p).is_some_and(|rest| rest.starts_with("::")))
+    }
+
+    /// The name given to a function's context, by its path.
+    fn context_name(&self, path: &str) -> Option<&str> {
+        self.contexts.get(without_generics(path).as_str()).map(String::as_str)
+    }
+}
+
+/// A path without generic arguments, as written in overrides: `a::Lfo::new` for `a::Lfo<T, Math>::new`.
+fn without_generics(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut depth = 0;
+    for c in path.chars() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The architecture graph of a workspace.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Arch {
     #[serde(skip)]
     pub target_directory: PathBuf,
@@ -51,7 +128,7 @@ pub struct Arch {
     pub exec: Exec,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct CrateInfo {
     pub name: String,
     /// The first sentence of the crate's root docs.
@@ -59,7 +136,7 @@ pub struct CrateInfo {
 }
 
 /// Code in crate `from` refers to `items` of crate `to`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct CrateDep {
     pub from: String,
     pub to: String,
@@ -70,7 +147,7 @@ pub struct CrateDep {
 pub type NodeId = u32;
 
 /// A type, trait, or free function defined in the workspace.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Node {
     pub path: String,
     pub name: String,
@@ -102,7 +179,7 @@ pub struct Node {
 }
 
 /// A field of a type, and the workspace items its type mentions.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Field {
     /// The field's name, or for an enum, `Variant.field`. Tuple fields are numbered.
     pub name: String,
@@ -113,7 +190,7 @@ pub struct Field {
     pub shared: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeKind {
     Trait,
@@ -125,7 +202,7 @@ pub enum NodeKind {
 }
 
 /// What part a node plays in the design.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     /// A trait other types plug into.
@@ -153,7 +230,7 @@ impl Role {
 }
 
 /// A relation from one node to another.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Edge {
     pub from: NodeId,
     pub to: NodeId,
@@ -162,7 +239,7 @@ pub struct Edge {
     pub count: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EdgeKind {
     /// A type implements a trait.
@@ -181,6 +258,24 @@ pub enum EdgeKind {
     Uses,
 }
 
+impl Arch {
+    /// Read a graph written by [`write_site`] as `arch.json`.
+    pub fn load(path: &Path) -> AnyResult<Arch> {
+        let text = std::fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
+        rmx::serde_json::from_str(&text).with_context(|| format!("failed to parse {}", path.display()))
+    }
+
+    /// The key abstractions: the leading traits, components, and data, within `budget`, best ranked first.
+    pub fn key_nodes(&self, budget: Budget) -> Vec<NodeId> {
+        let mut keys = Vec::new();
+        for (role, count) in [(Role::Trait, budget.traits), (Role::Component, budget.components), (Role::Data, budget.data)] {
+            let chosen = self.nodes.iter().enumerate().filter(|(_, n)| n.role == role && !n.copy).take(count);
+            keys.extend(chosen.map(|(id, _)| id as NodeId));
+        }
+        keys
+    }
+}
+
 /// Index the workspace and build its architecture graph.
 pub fn analyze(config: &Config) -> AnyResult<Arch> {
     let metadata = Metadata::load(&config.workspace)?;
@@ -196,7 +291,11 @@ pub fn analyze(config: &Config) -> AnyResult<Arch> {
     };
     let index = Index::load(&scip_path)?;
     rustmax_rustdoc::check_json_toolchain()?;
-    let mut builder = facts::Builder::new(&metadata, &index)?;
+    let overrides = Overrides::load(root)?;
+    if overrides.is_some() {
+        eprintln!("Applying {}.", root.join(Overrides::FILE).display());
+    }
+    let mut builder = facts::Builder::new(&metadata, &index, overrides.unwrap_or_default())?;
     crate::rustdoc::for_each_crate(&metadata, |krate, is_lib| {
         builder.add_crate(krate, is_lib);
         Ok(())
@@ -248,6 +347,25 @@ fn first_sentence(docs: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_paths_cover_what_they_begin() {
+        let overrides: Overrides = rmx::toml::from_str(
+            r#"
+            [hide]
+            paths = ["a::tests", "a::Lfo"]
+            [contexts]
+            "a::Lfo::run" = "lfo thread"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(overrides.hiding("a::tests::helper"), Some("a::tests"));
+        assert_eq!(overrides.hiding("a::tests"), Some("a::tests"));
+        assert_eq!(overrides.hiding("a::testsuite"), None);
+        assert_eq!(overrides.hiding("a::Lfo<T, Math>::new"), Some("a::Lfo"));
+        assert_eq!(overrides.context_name("a::Lfo<T>::run"), Some("lfo thread"));
+        assert!(rmx::toml::from_str::<Overrides>("[hide]\npath = []").is_err());
+    }
 
     #[test]
     fn first_sentences() {

@@ -345,6 +345,9 @@ struct CliCmdArch {
     /// Print the architecture as markdown, as written to `arch.md`, for handing to an agent.
     #[arg(long)]
     md: bool,
+    /// Print how the architecture changed since an earlier run's `arch.json`, as markdown.
+    #[arg(long, value_name = "ARCH_JSON")]
+    diff_from: Option<std::path::PathBuf>,
 }
 
 /// Source browser options shared by `browse` and `rmxdoc-browse`.
@@ -954,6 +957,8 @@ impl CliCmdBrowse {
 impl CliCmdArch {
     fn run(&self) -> AnyResult<()> {
         let config = rustmax_codebrowser::arch::Config { workspace: self.workspace.clone(), scip: self.scip.clone() };
+        // Read the earlier graph first: it may be the one this run overwrites.
+        let old = self.diff_from.as_deref().map(rustmax_codebrowser::arch::Arch::load).transpose()?;
         let arch = rustmax_codebrowser::arch::analyze(&config)?;
         if let Some(top) = self.report {
             print!("{}", rustmax_codebrowser::arch::report(&arch, top));
@@ -961,6 +966,9 @@ impl CliCmdArch {
         let output = rustmax_codebrowser::arch::write_site(&arch, self.output.as_deref(), default())?;
         if self.md {
             print!("{}", rustmax_codebrowser::arch::markdown(&arch, default()));
+        }
+        if let Some(old) = &old {
+            print!("{}", rustmax_codebrowser::arch::diff(old, &arch, default()));
         }
         // Keep standard output to the markdown when it is asked for.
         let status = format!(
@@ -970,7 +978,7 @@ impl CliCmdArch {
             output.display(),
             output.display()
         );
-        if self.md {
+        if self.md || old.is_some() {
             eprintln!("{status}");
         } else {
             println!("{status}");
