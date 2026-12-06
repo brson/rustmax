@@ -37,7 +37,11 @@ pub struct Budget {
 
 impl Default for Budget {
     fn default() -> Budget {
-        Budget { traits: 10, components: 14, data: 8 }
+        Budget {
+            traits: 10,
+            components: 14,
+            data: 8,
+        }
     }
 }
 
@@ -46,7 +50,10 @@ impl Default for Budget {
 enum Item {
     Node(NodeId),
     /// Implementors of a shown trait that are not shown themselves.
-    Family { of: NodeId, members: Vec<NodeId> },
+    Family {
+        of: NodeId,
+        members: Vec<NodeId>,
+    },
 }
 
 #[derive(Debug, PartialEq)]
@@ -98,14 +105,19 @@ fn select(arch: &Arch, budget: Budget) -> Map {
     // as supertraits and interface types, and only where nothing stronger joins the pair.
     let mut pairs: BTreeMap<(usize, usize), Vec<EdgeKind>> = BTreeMap::new();
     for e in &arch.edges {
-        let (Some(&from), Some(&to)) = (index.get(&e.from), index.get(&e.to)) else { continue };
+        let (Some(&from), Some(&to)) = (index.get(&e.from), index.get(&e.to)) else {
+            continue;
+        };
         pairs.entry((from, to)).or_default().push(e.kind);
     }
     let mut edges = Vec::new();
     for ((from, to), kinds) in pairs {
-        let strong = kinds
-            .iter()
-            .any(|k| matches!(k, EdgeKind::Owns | EdgeKind::Shares | EdgeKind::Implements | EdgeKind::Adapts));
+        let strong = kinds.iter().any(|k| {
+            matches!(
+                k,
+                EdgeKind::Owns | EdgeKind::Shares | EdgeKind::Implements | EdgeKind::Adapts
+            )
+        });
         for kind in &kinds {
             let keep = match kind {
                 EdgeKind::Bound => {
@@ -123,7 +135,11 @@ fn select(arch: &Arch, budget: Budget) -> Map {
                 _ => true,
             };
             if keep {
-                edges.push(MapEdge { from, to, kind: *kind });
+                edges.push(MapEdge {
+                    from,
+                    to,
+                    kind: *kind,
+                });
             }
         }
     }
@@ -140,12 +156,21 @@ fn select(arch: &Arch, budget: Budget) -> Map {
         let members: Vec<NodeId> = arch
             .edges
             .iter()
-            .filter(|e| e.to == trait_id && e.kind == EdgeKind::Implements && !index.contains_key(&e.from))
+            .filter(|e| {
+                e.to == trait_id && e.kind == EdgeKind::Implements && !index.contains_key(&e.from)
+            })
             .map(|e| e.from)
             .collect();
         if members.len() >= MIN_FAMILY {
-            edges.push(MapEdge { from: items.len(), to: trait_index, kind: EdgeKind::Implements });
-            items.push(Item::Family { of: trait_id, members });
+            edges.push(MapEdge {
+                from: items.len(),
+                to: trait_index,
+                kind: EdgeKind::Implements,
+            });
+            items.push(Item::Family {
+                of: trait_id,
+                members,
+            });
         }
     }
     Map { items, edges }
@@ -158,9 +183,11 @@ fn layer_edges(map: &Map) -> Vec<LayerEdge> {
     let mut down: Vec<(usize, usize)> = Vec::new();
     for e in &map.edges {
         match e.kind {
-            EdgeKind::Owns | EdgeKind::Shares | EdgeKind::Implements | EdgeKind::Bound | EdgeKind::Signature => {
-                down.push((e.from, e.to))
-            }
+            EdgeKind::Owns
+            | EdgeKind::Shares
+            | EdgeKind::Implements
+            | EdgeKind::Bound
+            | EdgeKind::Signature => down.push((e.from, e.to)),
             EdgeKind::Adapts => down.push((e.to, e.from)),
             EdgeKind::Uses => {}
         }
@@ -206,10 +233,21 @@ fn layer_edges(map: &Map) -> Vec<LayerEdge> {
         }
     }
 
-    let mut edges: Vec<LayerEdge> =
-        down.iter().zip(back).map(|((from, to), back)| LayerEdge { from: *from, to: *to, layered: !back }).collect();
+    let mut edges: Vec<LayerEdge> = down
+        .iter()
+        .zip(back)
+        .map(|((from, to), back)| LayerEdge {
+            from: *from,
+            to: *to,
+            layered: !back,
+        })
+        .collect();
     for e in map.edges.iter().filter(|e| e.kind == EdgeKind::Uses) {
-        edges.push(LayerEdge { from: e.from, to: e.to, layered: false });
+        edges.push(LayerEdge {
+            from: e.from,
+            to: e.to,
+            layered: false,
+        });
     }
     edges
 }
@@ -225,7 +263,11 @@ fn label(arch: &Arch, item: &Item) -> Label {
         Item::Node(id) => {
             let node = &arch.nodes[*id as usize];
             let role = node.role.name();
-            Label { title: node.name.clone(), subtitle: format!("{role} · {}", node.krate), class: role }
+            Label {
+                title: node.name.clone(),
+                subtitle: format!("{role} · {}", node.krate),
+                class: role,
+            }
         }
         Item::Family { of, members } => Label {
             title: format!("{} more", members.len()),
@@ -260,7 +302,14 @@ fn svg(arch: &Arch, map: &Map) -> String {
     // Rank order, so ties in a row put the more important item first.
     let keys: Vec<String> = (0..map.items.len()).map(|i| format!("{i:05}")).collect();
     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-    let layout = graph::layered(&widths, &keys, &layer_edges(map), NODE_HEIGHT, V_GAP, Some(MAX_ROW_WIDTH));
+    let layout = graph::layered(
+        &widths,
+        &keys,
+        &layer_edges(map),
+        NODE_HEIGHT,
+        V_GAP,
+        Some(MAX_ROW_WIDTH),
+    );
 
     let mut s = String::new();
     let (w, h) = (layout.width, layout.height + 24.0);
@@ -282,11 +331,22 @@ fn svg(arch: &Arch, map: &Map) -> String {
         let d = if (fy - ty).abs() < 1.0 {
             // Same row: an arc over the top.
             let lift = 28.0 + (x2 - x1).abs() / 8.0;
-            format!("M{x1:.1} {fy:.1}C{x1:.1} {c:.1} {x2:.1} {c:.1} {x2:.1} {ty:.1}", c = fy - lift)
+            format!(
+                "M{x1:.1} {fy:.1}C{x1:.1} {c:.1} {x2:.1} {c:.1} {x2:.1} {ty:.1}",
+                c = fy - lift
+            )
         } else {
-            let (y1, y2) = if ty > fy { (fy + NODE_HEIGHT, ty) } else { (fy, ty + NODE_HEIGHT) };
+            let (y1, y2) = if ty > fy {
+                (fy + NODE_HEIGHT, ty)
+            } else {
+                (fy, ty + NODE_HEIGHT)
+            };
             let bend = (y2 - y1) / 2.0;
-            format!("M{x1:.1} {y1:.1}C{x1:.1} {c1:.1} {x2:.1} {c2:.1} {x2:.1} {y2:.1}", c1 = y1 + bend, c2 = y2 - bend)
+            format!(
+                "M{x1:.1} {y1:.1}C{x1:.1} {c1:.1} {x2:.1} {c2:.1} {x2:.1} {y2:.1}",
+                c1 = y1 + bend,
+                c2 = y2 - bend
+            )
         };
         let markers = match e.kind {
             EdgeKind::Implements => r#" marker-end="url(#m-tri)""#,
@@ -295,7 +355,12 @@ fn svg(arch: &Arch, map: &Map) -> String {
             _ => r#" marker-end="url(#m-arrow)""#,
         };
         let kind = kind_name(e.kind);
-        write!(s, r#"<path class="e e-{kind}" data-from="{}" data-to="{}" d="{d}"{markers}/>"#, e.from, e.to).unwrap();
+        write!(
+            s,
+            r#"<path class="e e-{kind}" data-from="{}" data-to="{}" d="{d}"{markers}/>"#,
+            e.from, e.to
+        )
+        .unwrap();
     }
     s.push_str("</g>");
 
@@ -401,11 +466,19 @@ pub(super) fn node_panel(
             // Most referenced first for uses, otherwise by rank.
             related.sort_by_key(|(count, other)| (std::cmp::Reverse(*count), *other));
             let total = related.len();
-            let links: Vec<Value> = related.iter().take(16).map(|(_, other)| link(*other)).collect();
+            let links: Vec<Value> = related
+                .iter()
+                .take(16)
+                .map(|(_, other)| link(*other))
+                .collect();
             groups.push(json!({ "title": title, "total": total, "links": links }));
         }
     }
-    let runs: Vec<&str> = node.contexts.iter().map(|c| arch.exec.contexts[*c as usize].name.as_str()).collect();
+    let runs: Vec<&str> = node
+        .contexts
+        .iter()
+        .map(|c| arch.exec.contexts[*c as usize].name.as_str())
+        .collect();
     json!({
         "node": id,
         "doc": links.docs.get(&node.path),
@@ -434,8 +507,13 @@ pub(super) enum PageKind {
 }
 
 impl PageKind {
-    const ALL: [PageKind; 5] =
-        [PageKind::System, PageKind::Concepts, PageKind::Execution, PageKind::Spines, PageKind::Ownership];
+    const ALL: [PageKind; 5] = [
+        PageKind::System,
+        PageKind::Concepts,
+        PageKind::Execution,
+        PageKind::Spines,
+        PageKind::Ownership,
+    ];
 
     fn file(self) -> &'static str {
         match self {
@@ -480,7 +558,13 @@ pub(super) struct Page<'a> {
 pub(super) fn workspace_title(arch: &Arch) -> &str {
     let names: Vec<&str> = arch.crates.iter().map(|c| c.name.as_str()).collect();
     let prefixes = |name: &str| {
-        names.iter().filter(|n| n.strip_prefix(name).is_some_and(|rest| rest.starts_with(['-', '_']))).count()
+        names
+            .iter()
+            .filter(|n| {
+                n.strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with(['-', '_']))
+            })
+            .count()
     };
     names
         .iter()
@@ -498,7 +582,13 @@ pub(super) fn shell(arch: &Arch, page: Page) -> String {
     let view = page.kind.title();
     let nav: Vec<String> = PageKind::ALL
         .iter()
-        .map(|k| if *k == page.kind { format!("<b>{}</b>", k.title()) } else { format!(r#"<a href="{}">{}</a>"#, k.file(), k.title()) })
+        .map(|k| {
+            if *k == page.kind {
+                format!("<b>{}</b>", k.title())
+            } else {
+                format!(r#"<a href="{}">{}</a>"#, k.file(), k.title())
+            }
+        })
         .collect();
     let mut nav = nav.join(" ");
     if let Some(home) = page.home {
@@ -507,7 +597,10 @@ pub(super) fn shell(arch: &Arch, page: Page) -> String {
     let (zoom, panel, script) = if page.kind.is_map() {
         (
             r#"<span class="zoom"><button data-zoom="out" title="Zoom out">-</button><button data-zoom="fit" title="Fit to width">fit</button><button data-zoom="in" title="Zoom in">+</button></span>"#,
-            format!(r#"<aside id="panel"><p class="hint">{}</p></aside>"#, page.hint),
+            format!(
+                r#"<aside id="panel"><p class="hint">{}</p></aside>"#,
+                page.hint
+            ),
             format!("<script>const ITEMS = {data};</script>\n<script>{JS}</script>"),
         )
     } else {
@@ -551,7 +644,12 @@ pub(super) fn shell(arch: &Arch, page: Page) -> String {
 fn page(arch: &Arch, map: &Map, links: &Links) -> String {
     let source_base = links.source.as_deref();
     let mut table = String::new();
-    for node in arch.nodes.iter().filter(|n| matches!(n.role, Role::Trait | Role::Component | Role::Data)).take(150) {
+    for node in arch
+        .nodes
+        .iter()
+        .filter(|n| matches!(n.role, Role::Trait | Role::Component | Role::Data))
+        .take(150)
+    {
         let name = match source_base {
             Some(base) => format!(
                 r#"<a href="{}">{}</a>"#,
@@ -620,7 +718,11 @@ mod tests {
         Node {
             path: format!("a::{name}"),
             name: name.to_string(),
-            kind: if role == Role::Trait { NodeKind::Trait } else { NodeKind::Struct },
+            kind: if role == Role::Trait {
+                NodeKind::Trait
+            } else {
+                NodeKind::Struct
+            },
             krate: "a".to_string(),
             file: format!("a/src/{name}.rs"),
             line: 0,
@@ -639,7 +741,12 @@ mod tests {
     }
 
     fn arch() -> Arch {
-        let edge = |from, to, kind| Edge { from, to, kind, count: 1 };
+        let edge = |from, to, kind| Edge {
+            from,
+            to,
+            kind,
+            count: 1,
+        };
         Arch {
             target_directory: Default::default(),
             crates: Vec::new(),
@@ -671,16 +778,40 @@ mod tests {
     #[test]
     fn unshown_implementors_collapse_into_a_family() {
         let arch = arch();
-        let map = select(&arch, Budget { traits: 2, components: 2, data: 0 });
+        let map = select(
+            &arch,
+            Budget {
+                traits: 2,
+                components: 2,
+                data: 0,
+            },
+        );
         assert_eq!(map.items.len(), 5);
-        assert_eq!(map.items[4], Item::Family { of: 3, members: vec![4, 5, 6] });
-        assert!(map.edges.contains(&MapEdge { from: 4, to: 1, kind: EdgeKind::Implements }));
+        assert_eq!(
+            map.items[4],
+            Item::Family {
+                of: 3,
+                members: vec![4, 5, 6]
+            }
+        );
+        assert!(map.edges.contains(&MapEdge {
+            from: 4,
+            to: 1,
+            kind: EdgeKind::Implements
+        }));
     }
 
     #[test]
     fn owners_above_owned_and_adapted_traits_below() {
         let arch = arch();
-        let map = select(&arch, Budget { traits: 2, components: 2, data: 0 });
+        let map = select(
+            &arch,
+            Budget {
+                traits: 2,
+                components: 2,
+                data: 0,
+            },
+        );
         let edges = layer_edges(&map);
         let widths = vec![50.0; map.items.len()];
         let keys: Vec<String> = (0..map.items.len()).map(|i| i.to_string()).collect();
@@ -693,7 +824,13 @@ mod tests {
         assert!(y(0) < y(1), "Device above the Processor adapted to it");
         assert!(y(4) < y(1), "implementors above their trait");
         // Node owns Engine back: one of the two edges is left out of the layering.
-        assert_eq!(edges.iter().filter(|e| !e.layered && (e.from, e.to) == (3, 2)).count(), 1);
+        assert_eq!(
+            edges
+                .iter()
+                .filter(|e| !e.layered && (e.from, e.to) == (3, 2))
+                .count(),
+            1
+        );
     }
 
     #[test]

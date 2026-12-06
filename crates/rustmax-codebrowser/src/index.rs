@@ -94,7 +94,9 @@ pub fn run_rust_analyzer(workspace_root: &Path, scip_path: &Path) -> AnyResult<(
         .stdout(log.try_clone()?)
         .stderr(log)
         .status()
-        .context("failed to run `rust-analyzer`; install it with `rustup component add rust-analyzer`")?;
+        .context(
+            "failed to run `rust-analyzer`; install it with `rustup component add rust-analyzer`",
+        )?;
     if !status.success() {
         bail!("`rust-analyzer scip` failed, see {}", log_path.display());
     }
@@ -133,7 +135,11 @@ impl Index {
             let path = doc.relative_path.clone();
             let mut document = Document::default();
             let mut locals: HashMap<&str, u32> = HashMap::new();
-            for info in doc.symbols.iter().filter(|i| i.symbol.starts_with("local ")) {
+            for info in doc
+                .symbols
+                .iter()
+                .filter(|i| i.symbol.starts_with("local "))
+            {
                 locals.insert(&info.symbol, document.locals.len() as u32);
                 document.locals.push(Local {
                     name: info.display_name.clone(),
@@ -156,7 +162,10 @@ impl Index {
                 };
                 let (line, start, end) = (line as u32, start as u32, end as u32);
                 let is_def = occ.symbol_roles & SymbolRole::Definition as i32 != 0;
-                let location = Location { path: path.clone(), line };
+                let location = Location {
+                    path: path.clone(),
+                    line,
+                };
 
                 let target = if occ.symbol.starts_with("local ") {
                     let next = document.locals.len() as u32;
@@ -184,7 +193,13 @@ impl Index {
                 };
 
                 if end > start {
-                    document.occurrences.push(Occurrence { line, start, end, target, is_def });
+                    document.occurrences.push(Occurrence {
+                        line,
+                        start,
+                        end,
+                        target,
+                        is_def,
+                    });
                 }
             }
             document.occurrences.sort_by_key(|o| (o.line, o.start));
@@ -196,7 +211,10 @@ impl Index {
             symbol.refs.dedup();
         }
 
-        Index { symbols: builder.symbols, documents }
+        Index {
+            symbols: builder.symbols,
+            documents,
+        }
     }
 }
 
@@ -213,7 +231,10 @@ impl Builder {
         }
         let id = self.symbols.len() as SymId;
         let scip = ScipSymbol::parse(symbol);
-        let name = scip.as_ref().map(|s| s.name().to_string()).unwrap_or_else(|| symbol.to_string());
+        let name = scip
+            .as_ref()
+            .map(|s| s.name().to_string())
+            .unwrap_or_else(|| symbol.to_string());
         self.symbols.push(Symbol {
             scip,
             name,
@@ -252,7 +273,10 @@ impl Symbol {
 
     /// The display path, e.g. `rustmax_rustdoc::parse::load_json`.
     pub fn display_path(&self) -> String {
-        self.scip.as_ref().map(|s| s.display_path()).unwrap_or_else(|| self.name.clone())
+        self.scip
+            .as_ref()
+            .map(|s| s.display_path())
+            .unwrap_or_else(|| self.name.clone())
     }
 }
 
@@ -317,8 +341,15 @@ mod tests {
         let index = Index::from_scip(&scip);
 
         let foo = find(&index, "foo");
-        assert_eq!(foo.def, Some(Location { path: "src/a.rs".to_string(), line: 1 }));
-        let ref_lines: Vec<(&str, u32)> = foo.refs.iter().map(|r| (r.path.as_str(), r.line)).collect();
+        assert_eq!(
+            foo.def,
+            Some(Location {
+                path: "src/a.rs".to_string(),
+                line: 1
+            })
+        );
+        let ref_lines: Vec<(&str, u32)> =
+            foo.refs.iter().map(|r| (r.path.as_str(), r.line)).collect();
         assert_eq!(ref_lines, [("src/b.rs", 4), ("src/b.rs", 5)]);
         assert_eq!(foo.kind.as_deref(), Some("Function"));
         assert_eq!(foo.docs.as_deref(), Some("Does foo."));
@@ -330,11 +361,16 @@ mod tests {
         assert_eq!(path.display_path(), "std::path::Path");
 
         // The crate's multi-line definition sets its location but is not linked.
-        let krate = index.symbols.iter().find(|s| s.display_path() == "a").unwrap();
+        let krate = index
+            .symbols
+            .iter()
+            .find(|s| s.display_path() == "a")
+            .unwrap();
         assert_eq!(krate.def.as_ref().map(|d| d.line), Some(0));
 
         let doc = &index.documents["src/a.rs"];
-        let positions: Vec<(u32, u32)> = doc.occurrences.iter().map(|o| (o.line, o.start)).collect();
+        let positions: Vec<(u32, u32)> =
+            doc.occurrences.iter().map(|o| (o.line, o.start)).collect();
         assert_eq!(positions, [(1, 3), (1, 10), (2, 4), (2, 8)]);
         assert_eq!(doc.locals.len(), 1);
         assert_eq!(doc.locals[0].name, "x");

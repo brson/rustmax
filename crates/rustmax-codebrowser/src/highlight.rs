@@ -8,7 +8,9 @@
 
 use rmx::prelude::*;
 use std::fmt::Write;
-use syntect::parsing::{BasicScopeStackOp, ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
+use syntect::parsing::{
+    BasicScopeStackOp, ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet,
+};
 
 /// The largest file other than Rust that is highlighted, in bytes.
 ///
@@ -33,7 +35,9 @@ pub struct Link {
 
 impl Highlighter {
     pub fn new() -> Highlighter {
-        Highlighter { syntax_set: SyntaxSet::load_defaults_newlines() }
+        Highlighter {
+            syntax_set: SyntaxSet::load_defaults_newlines(),
+        }
     }
 
     /// Pick a syntax by file name, then by first line, falling back to plain text.
@@ -41,8 +45,12 @@ impl Highlighter {
     /// Files other than Rust over [`MAX_HIGHLIGHTED_SIZE`] are plain text.
     pub fn syntax_for(&self, file_name: &str, text: &str) -> &SyntaxReference {
         let ss = &self.syntax_set;
-        let ext = file_name.rsplit_once('.').map(|(_, e)| e).unwrap_or(file_name);
-        let syntax = ss.find_syntax_by_extension(ext)
+        let ext = file_name
+            .rsplit_once('.')
+            .map(|(_, e)| e)
+            .unwrap_or(file_name);
+        let syntax = ss
+            .find_syntax_by_extension(ext)
             .or_else(|| ss.find_syntax_by_extension(file_name))
             .or_else(|| ss.find_syntax_by_first_line(text.lines().next().unwrap_or("")))
             .unwrap_or_else(|| ss.find_syntax_plain_text());
@@ -57,7 +65,12 @@ impl Highlighter {
     /// `links` must be sorted by line and start.
     /// Links that overlap an earlier link, or that do not fall on
     /// character boundaries, are dropped.
-    pub fn highlight_lines(&self, text: &str, syntax: &SyntaxReference, links: &[Link]) -> AnyResult<Vec<String>> {
+    pub fn highlight_lines(
+        &self,
+        text: &str,
+        syntax: &SyntaxReference,
+        links: &[Link],
+    ) -> AnyResult<Vec<String>> {
         let mut state = ParseState::new(syntax);
         let mut stack = ScopeStack::new();
         // The classes of each open scope, mirroring `stack`.
@@ -74,7 +87,9 @@ impl Highlighter {
             let mut line_links = Vec::new();
             while let Some(link) = links.next_if(|l| l.line == line_no) {
                 let (start, end) = (link.start as usize, link.end as usize);
-                let after_previous = line_links.last().is_none_or(|prev: &&Link| prev.end <= link.start);
+                let after_previous = line_links
+                    .last()
+                    .is_none_or(|prev: &&Link| prev.end <= link.start);
                 if after_previous
                     && end <= content.len()
                     && content.is_char_boundary(start)
@@ -167,7 +182,10 @@ impl Highlighter {
 
     /// Highlight a snippet of Rust, like a signature, as one HTML string.
     pub fn highlight_rust(&self, code: &str) -> AnyResult<String> {
-        let syntax = self.syntax_set.find_syntax_by_extension("rs").expect("rust syntax");
+        let syntax = self
+            .syntax_set
+            .find_syntax_by_extension("rs")
+            .expect("rust syntax");
         Ok(self.highlight_lines(code, syntax, &[])?.join("\n"))
     }
 }
@@ -200,7 +218,12 @@ mod tests {
     use super::*;
 
     fn link(line: u32, start: u32, end: u32) -> Link {
-        Link { line, start, end, attrs: "href=\"#x\"".to_string() }
+        Link {
+            line,
+            start,
+            end,
+            attrs: "href=\"#x\"".to_string(),
+        }
     }
 
     /// Strip tags, leaving the text, to check nothing was lost or duplicated.
@@ -215,7 +238,10 @@ mod tests {
                 _ => {}
             }
         }
-        out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+        out.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&")
     }
 
     fn balanced(html: &str) -> bool {
@@ -228,7 +254,12 @@ mod tests {
         let h = Highlighter::new();
         let src = "fn main() {\n    let x = foo::<Vec<u8>>(\"s\");\n}\n";
         let syntax = h.syntax_for("main.rs", src);
-        let links = [link(0, 3, 7), link(1, 8, 9), link(1, 12, 15), link(1, 20, 22)];
+        let links = [
+            link(0, 3, 7),
+            link(1, 8, 9),
+            link(1, 12, 15),
+            link(1, 20, 22),
+        ];
         let lines = h.highlight_lines(src, syntax, &links).unwrap();
         assert_eq!(lines.len(), 3);
         for (html, text) in lines.iter().zip(src.lines()) {
@@ -256,8 +287,14 @@ mod tests {
         let src = "/* one\ntwo */ fn x() {}\n";
         let syntax = h.syntax_for("a.rs", src);
         let lines = h.highlight_lines(src, syntax, &[]).unwrap();
-        let comment = rustmax_rustdoc::prune_syntax_classes("<span class=\"comment block rust\">x</span>").replace("x</span>", "");
-        assert!(lines[1].starts_with(&format!("{comment}two ")), "{}", lines[1]);
+        let comment =
+            rustmax_rustdoc::prune_syntax_classes("<span class=\"comment block rust\">x</span>")
+                .replace("x</span>", "");
+        assert!(
+            lines[1].starts_with(&format!("{comment}two ")),
+            "{}",
+            lines[1]
+        );
         for html in &lines {
             assert!(balanced(html), "{html}");
         }
@@ -280,7 +317,12 @@ mod tests {
         let h = Highlighter::new();
         let src = "let é = 1;\n";
         let syntax = h.syntax_for("a.rs", src);
-        let links = [link(0, 4, 5), link(0, 4, 6), link(0, 5, 6), link(0, 100, 101)];
+        let links = [
+            link(0, 4, 5),
+            link(0, 4, 6),
+            link(0, 5, 6),
+            link(0, 100, 101),
+        ];
         let lines = h.highlight_lines(src, syntax, &links).unwrap();
         assert_eq!(text_of(&lines[0]), "let é = 1;");
         assert_eq!(lines[0].matches("<a ").count(), 1);

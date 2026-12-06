@@ -7,15 +7,19 @@
 //! mapping members (methods, fields, variants) to the item that owns them.
 
 use super::exec::{self, Endpoint};
-use super::{Arch, CrateDep, CrateInfo, Edge, Overrides, EdgeKind, Field, Node, NodeId, NodeKind, Role, first_sentence};
+use super::{
+    Arch, CrateDep, CrateInfo, Edge, EdgeKind, Field, Node, NodeId, NodeKind, Overrides, Role,
+    first_sentence,
+};
 use crate::index::{Index, SymId, Target};
 use crate::metadata::Metadata;
 use crate::rustdoc::Matcher;
 use crate::summary::Owners;
 use rmx::prelude::*;
 use rustmax_rustdoc::rustdoc_types::{
-    Attribute, Crate, Function, GenericArg, Path as RdPath, Struct, GenericArgs, GenericBound, GenericParamDefKind, Generics, Id, ItemEnum,
-    StructKind, Type, VariantKind, Visibility, WherePredicate,
+    Attribute, Crate, Function, GenericArg, GenericArgs, GenericBound, GenericParamDefKind,
+    Generics, Id, ItemEnum, Path as RdPath, Struct, StructKind, Type, VariantKind, Visibility,
+    WherePredicate,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -57,11 +61,18 @@ pub struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    pub fn new(metadata: &Metadata, index: &'a Index, overrides: Overrides) -> AnyResult<Builder<'a>> {
+    pub fn new(
+        metadata: &Metadata,
+        index: &'a Index,
+        overrides: Overrides,
+    ) -> AnyResult<Builder<'a>> {
         let members = metadata.members();
         let mut dirs = Vec::new();
         for package in &members {
-            dirs.push((package.rel_dir(&metadata.workspace_root)?, package.name.clone()));
+            dirs.push((
+                package.rel_dir(&metadata.workspace_root)?,
+                package.name.clone(),
+            ));
         }
         let owners = Owners::new(dirs.iter().map(|(d, n)| (d.as_str(), n.as_str())));
         let crates = members
@@ -92,7 +103,11 @@ impl<'a> Builder<'a> {
 
     /// Whether an item is hidden by the overrides, by its symbol and the file it is in.
     fn hidden(&mut self, sym: SymId, file: &str) -> bool {
-        if self.owners.owner(file).is_some_and(|c| !self.crates.contains_key(c)) {
+        if self
+            .owners
+            .owner(file)
+            .is_some_and(|c| !self.crates.contains_key(c))
+        {
             return true;
         }
         let path = self.index.symbols[sym as usize].display_path();
@@ -107,7 +122,12 @@ impl<'a> Builder<'a> {
 
     pub fn add_crate(&mut self, krate: &Crate, is_lib: bool) {
         let m = Matcher::new(self.index, krate);
-        let mut x = Extractor { b: self, m: &m, krate, is_lib };
+        let mut x = Extractor {
+            b: self,
+            m: &m,
+            krate,
+            is_lib,
+        };
         x.run();
     }
 
@@ -138,15 +158,27 @@ impl<'a> Builder<'a> {
             let owner_by_line = paint_lines(self.spans.get(path).map(Vec::as_slice).unwrap_or(&[]));
             let file_crate = self.owners.owner(path).unwrap_or("");
             for occ in doc.occurrences.iter().filter(|o| !o.is_def) {
-                let Target::Global(sym) = occ.target else { continue };
+                let Target::Global(sym) = occ.target else {
+                    continue;
+                };
                 let Some(to) = resolve(sym) else { continue };
-                let user = owner_by_line.get(occ.line as usize).copied().flatten().and_then(resolve);
+                let user = owner_by_line
+                    .get(occ.line as usize)
+                    .copied()
+                    .flatten()
+                    .and_then(resolve);
                 let to_crate = &self.nodes[to as usize].krate;
-                if user.is_some() && self.crates.contains_key(file_crate) && file_crate != to_crate {
-                    crate_deps.entry((file_crate.to_string(), to_crate.clone())).or_default().insert(to);
+                if user.is_some() && self.crates.contains_key(file_crate) && file_crate != to_crate
+                {
+                    crate_deps
+                        .entry((file_crate.to_string(), to_crate.clone()))
+                        .or_default()
+                        .insert(to);
                 }
                 match user {
-                    Some(from) if from != to => *edges.entry((from, to, EdgeKind::Uses)).or_default() += 1,
+                    Some(from) if from != to => {
+                        *edges.entry((from, to, EdgeKind::Uses)).or_default() += 1
+                    }
                     Some(_) => {}
                     None => *loose.entry(to).or_default() += 1,
                 }
@@ -160,7 +192,8 @@ impl<'a> Builder<'a> {
             self.nodes[id as usize].holds = fields
                 .iter()
                 .map(|(name, ty, targets)| {
-                    let mut nodes: Vec<NodeId> = targets.iter().filter_map(|(t, _)| resolve(*t)).collect();
+                    let mut nodes: Vec<NodeId> =
+                        targets.iter().filter_map(|(t, _)| resolve(*t)).collect();
                     nodes.dedup();
                     Field {
                         name: name.clone(),
@@ -177,12 +210,24 @@ impl<'a> Builder<'a> {
             node.fields = self.field_counts.get(sym).copied().unwrap_or(0);
         }
 
-        let mut edges: Vec<Edge> =
-            edges.into_iter().map(|((from, to, kind), count)| Edge { from, to, kind, count }).collect();
+        let mut edges: Vec<Edge> = edges
+            .into_iter()
+            .map(|((from, to, kind), count)| Edge {
+                from,
+                to,
+                kind,
+                count,
+            })
+            .collect();
         edges.sort_by_key(|e| (e.from, e.to, e.kind));
 
         self.exec.value_traits = self.value_traits.clone();
-        let exec::Built { exec, node_contexts, homes, used_names } = exec::build(exec::Input {
+        let exec::Built {
+            exec,
+            node_contexts,
+            homes,
+            used_names,
+        } = exec::build(exec::Input {
             facts: std::mem::take(&mut self.exec),
             index: self.index,
             workspace_root: &self.workspace_root,
@@ -194,29 +239,53 @@ impl<'a> Builder<'a> {
         self.used_overrides.extend(used_names);
         for prefix in &self.overrides.hide.paths {
             if !self.used_overrides.contains(prefix) {
-                eprintln!("warning: {}: no item under hidden path `{prefix}`", Overrides::FILE);
+                eprintln!(
+                    "warning: {}: no item under hidden path `{prefix}`",
+                    Overrides::FILE
+                );
             }
         }
         for name in self.overrides.contexts.keys() {
             if !self.used_overrides.contains(name) {
-                eprintln!("warning: {}: no context enters or is started by `{name}`", Overrides::FILE);
+                eprintln!(
+                    "warning: {}: no context enters or is started by `{name}`",
+                    Overrides::FILE
+                );
             }
         }
         for entry in &self.overrides.spines.entries {
             if !self.used_overrides.contains(entry) {
-                eprintln!("warning: {}: no function `{entry}` to draw a spine from", Overrides::FILE);
+                eprintln!(
+                    "warning: {}: no function `{entry}` to draw a spine from",
+                    Overrides::FILE
+                );
             }
         }
         for ((node, contexts), home) in self.nodes.iter_mut().zip(node_contexts).zip(homes) {
             node.contexts = contexts;
             node.context = home;
         }
-        let crates = self.crates.into_iter().map(|(name, (summary, _))| CrateInfo { name, summary }).collect();
+        let crates = self
+            .crates
+            .into_iter()
+            .map(|(name, (summary, _))| CrateInfo { name, summary })
+            .collect();
         let crate_deps = crate_deps
             .into_iter()
-            .map(|((from, to), items)| CrateDep { from, to, items: items.into_iter().collect() })
+            .map(|((from, to), items)| CrateDep {
+                from,
+                to,
+                items: items.into_iter().collect(),
+            })
             .collect();
-        Ok(Arch { target_directory, crates, crate_deps, nodes: self.nodes, edges, exec })
+        Ok(Arch {
+            target_directory,
+            crates,
+            crate_deps,
+            nodes: self.nodes,
+            edges,
+            exec,
+        })
     }
 }
 
@@ -226,7 +295,10 @@ fn fn_ends(source: &str) -> HashMap<u32, u32> {
     impl Ends {
         fn add(&mut self, ident: &syn::Ident, body: &syn::Block) {
             use syn::spanned::Spanned;
-            self.0.insert(ident.span().start().line as u32 - 1, body.span().end().line as u32 - 1);
+            self.0.insert(
+                ident.span().start().line as u32 - 1,
+                body.span().end().line as u32 - 1,
+            );
         }
     }
     impl<'ast> syn::visit::Visit<'ast> for Ends {
@@ -239,7 +311,9 @@ fn fn_ends(source: &str) -> HashMap<u32, u32> {
             syn::visit::visit_impl_item_fn(self, f);
         }
     }
-    let Ok(file) = syn::parse_file(source) else { return HashMap::new() };
+    let Ok(file) = syn::parse_file(source) else {
+        return HashMap::new();
+    };
     let mut ends = Ends(HashMap::new());
     syn::visit::Visit::visit_file(&mut ends, &file);
     ends.0
@@ -247,7 +321,9 @@ fn fn_ends(source: &str) -> HashMap<u32, u32> {
 
 /// For each line of a file, the owner of the innermost span covering it.
 pub(super) fn paint_lines(spans: &[(u32, u32, SymId)]) -> Vec<Option<SymId>> {
-    let Some(last) = spans.iter().map(|s| s.1).max() else { return Vec::new() };
+    let Some(last) = spans.iter().map(|s| s.1).max() else {
+        return Vec::new();
+    };
     let mut lines = vec![None; last as usize + 1];
     let mut sorted: Vec<_> = spans.to_vec();
     sorted.sort_by_key(|(first, last, _)| std::cmp::Reverse(last - first));
@@ -292,7 +368,9 @@ impl Extractor<'_, '_, '_> {
         }
 
         for (id, item) in &krate.index {
-            let Some(loc) = self.m.location(id) else { continue };
+            let Some(loc) = self.m.location(id) else {
+                continue;
+            };
             // Impls are judged by their self type, in `impl_block`.
             if let Some(sym) = self.m.symbol(id)
                 && self.b.hidden(sym, &loc.path)
@@ -317,7 +395,9 @@ impl Extractor<'_, '_, '_> {
                 }
                 _ => continue,
             };
-            let Some(sym) = self.m.symbol(id) else { continue };
+            let Some(sym) = self.m.symbol(id) else {
+                continue;
+            };
             self.node(id, sym, kind);
             self.span(id, sym);
             self.item_relations(id, sym);
@@ -356,8 +436,14 @@ impl Extractor<'_, '_, '_> {
     }
 
     fn span(&mut self, id: &Id, owner: SymId) {
-        let Some((path, first, last)) = self.lines(id, owner) else { return };
-        self.b.spans.entry(path).or_default().push((first, last, owner));
+        let Some((path, first, last)) = self.lines(id, owner) else {
+            return;
+        };
+        self.b
+            .spans
+            .entry(path)
+            .or_default()
+            .push((first, last, owner));
     }
 
     /// The file and zero-based first and last lines of an item.
@@ -424,7 +510,10 @@ impl Extractor<'_, '_, '_> {
                 let mut count = 0;
                 for variant_id in &e.variants {
                     self.member(variant_id, sym);
-                    let Some(ItemEnum::Variant(v)) = krate.index.get(variant_id).map(|i| &i.inner) else { continue };
+                    let Some(ItemEnum::Variant(v)) = krate.index.get(variant_id).map(|i| &i.inner)
+                    else {
+                        continue;
+                    };
                     let fields: Vec<&Id> = match &v.kind {
                         VariantKind::Plain => Vec::new(),
                         VariantKind::Tuple(fields) => fields.iter().flatten().collect(),
@@ -447,11 +536,17 @@ impl Extractor<'_, '_, '_> {
                 self.generic_bounds(sym, &bounds);
                 bounds.insert("Self".to_string(), vec![sym]);
                 for member_id in &tr.items {
-                    if let Some(ItemEnum::Function(f)) = krate.index.get(member_id).map(|i| &i.inner)
-                        && let (Some(name), Some(method)) = (&krate.index[member_id].name, self.m.symbol(member_id))
+                    if let Some(ItemEnum::Function(f)) =
+                        krate.index.get(member_id).map(|i| &i.inner)
+                        && let (Some(name), Some(method)) =
+                            (&krate.index[member_id].name, self.m.symbol(member_id))
                     {
                         let receiver = f.sig.inputs.first().is_some_and(|(n, _)| n == "self");
-                        self.b.exec.trait_methods.entry(sym).or_default().push((name.clone(), method, receiver));
+                        self.b.exec.trait_methods.entry(sym).or_default().push((
+                            name.clone(),
+                            method,
+                            receiver,
+                        ));
                     }
                     self.member(member_id, sym);
                     self.function_relations(member_id, sym, &bounds);
@@ -475,12 +570,24 @@ impl Extractor<'_, '_, '_> {
         let fresh = variant.is_some() || !self.b.field_details.contains_key(&owner);
         for field_id in fields {
             self.member(field_id, owner);
-            let Some(item) = krate.index.get(*field_id) else { continue };
-            let ItemEnum::StructField(ty) = &item.inner else { continue };
+            let Some(item) = krate.index.get(*field_id) else {
+                continue;
+            };
+            let ItemEnum::StructField(ty) = &item.inner else {
+                continue;
+            };
             self.endpoints(owner, ty);
             let targets = self.types(ty, bounds);
             for (to, shared) in &targets {
-                self.relate(owner, *to, if *shared { EdgeKind::Shares } else { EdgeKind::Owns });
+                self.relate(
+                    owner,
+                    *to,
+                    if *shared {
+                        EdgeKind::Shares
+                    } else {
+                        EdgeKind::Owns
+                    },
+                );
             }
             if fresh {
                 let field = item.name.clone().unwrap_or_default();
@@ -488,7 +595,11 @@ impl Extractor<'_, '_, '_> {
                     Some(v) => format!("{v}.{field}"),
                     None => field,
                 };
-                self.b.field_details.entry(owner).or_default().push((name, render_type(ty), targets));
+                self.b.field_details.entry(owner).or_default().push((
+                    name,
+                    render_type(ty),
+                    targets,
+                ));
             }
         }
     }
@@ -496,10 +607,17 @@ impl Extractor<'_, '_, '_> {
     /// Signature and bound relations of a function or method, attributed to `owner`.
     fn function_relations(&mut self, id: &Id, owner: SymId, outer: &Bounds) {
         let krate = self.krate;
-        let Some(ItemEnum::Function(f)) = krate.index.get(id).map(|i| &i.inner) else { return };
+        let Some(ItemEnum::Function(f)) = krate.index.get(id).map(|i| &i.inner) else {
+            return;
+        };
         let bounds = self.bounds(&f.generics, outer);
         self.generic_bounds(owner, &bounds);
-        let types = f.sig.inputs.iter().map(|(_, t)| t).chain(f.sig.output.as_ref());
+        let types = f
+            .sig
+            .inputs
+            .iter()
+            .map(|(_, t)| t)
+            .chain(f.sig.output.as_ref());
         let mut targets = Vec::new();
         for ty in types {
             targets.extend(self.types(ty, &bounds));
@@ -512,8 +630,15 @@ impl Extractor<'_, '_, '_> {
     /// Record a function's or method's span, the ends of channels it takes,
     /// and whether it runs a closure in another context.
     fn function(&mut self, id: &Id, sym: SymId, f: &Function) {
-        let Some((path, first, last)) = self.lines(id, sym) else { return };
-        self.b.exec.fn_spans.entry(path).or_default().push((first, last, sym));
+        let Some((path, first, last)) = self.lines(id, sym) else {
+            return;
+        };
+        self.b
+            .exec
+            .fn_spans
+            .entry(path)
+            .or_default()
+            .push((first, last, sym));
         for (_, ty) in &f.sig.inputs {
             self.endpoints(sym, ty);
         }
@@ -526,7 +651,11 @@ impl Extractor<'_, '_, '_> {
             .map(|p| p.name.as_str())
             .collect();
         for pred in &f.generics.where_predicates {
-            if let WherePredicate::BoundPredicate { type_: Type::Generic(name), bounds, .. } = pred
+            if let WherePredicate::BoundPredicate {
+                type_: Type::Generic(name),
+                bounds,
+                ..
+            } = pred
                 && is_sent_closure(bounds)
             {
                 sent_generics.insert(name);
@@ -546,7 +675,10 @@ impl Extractor<'_, '_, '_> {
             .collect();
         if !sent.is_empty() {
             let receiver = f.sig.inputs.first().is_some_and(|(name, _)| name == "self");
-            self.b.exec.spawners.insert(sym, exec::Spawner { sent, receiver });
+            self.b
+                .exec
+                .spawners
+                .insert(sym, exec::Spawner { sent, receiver });
         }
     }
 
@@ -554,12 +686,19 @@ impl Extractor<'_, '_, '_> {
     fn endpoints(&mut self, holder: SymId, ty: &Type) {
         match ty {
             Type::ResolvedPath(p) => {
-                let canonical = self.krate.paths.get(&p.id).filter(|s| s.crate_id != 0).map(|s| s.path.join("::"));
+                let canonical = self
+                    .krate
+                    .paths
+                    .get(&p.id)
+                    .filter(|s| s.crate_id != 0)
+                    .map(|s| s.path.join("::"));
                 let item = match p.args.as_deref() {
-                    Some(GenericArgs::AngleBracketed { args, .. }) => args.iter().find_map(|a| match a {
-                        GenericArg::Type(t) => Some(t),
-                        _ => None,
-                    }),
+                    Some(GenericArgs::AngleBracketed { args, .. }) => {
+                        args.iter().find_map(|a| match a {
+                            GenericArg::Type(t) => Some(t),
+                            _ => None,
+                        })
+                    }
                     _ => None,
                 };
                 // A channel of a generic parameter is a building block, not a channel of the design.
@@ -590,7 +729,9 @@ impl Extractor<'_, '_, '_> {
                 }
             }
             Type::Tuple(types) => types.iter().for_each(|t| self.endpoints(holder, t)),
-            Type::Slice(t) | Type::Array { type_: t, .. } | Type::BorrowedRef { type_: t, .. } => self.endpoints(holder, t),
+            Type::Slice(t) | Type::Array { type_: t, .. } | Type::BorrowedRef { type_: t, .. } => {
+                self.endpoints(holder, t)
+            }
             _ => {}
         }
     }
@@ -606,11 +747,16 @@ impl Extractor<'_, '_, '_> {
     fn impl_block(&mut self, id: &Id) {
         let krate = self.krate;
         let item = &krate.index[id];
-        let ItemEnum::Impl(imp) = &item.inner else { return };
+        let ItemEnum::Impl(imp) = &item.inner else {
+            return;
+        };
         if imp.is_synthetic || imp.blanket_impl.is_some() || imp.is_negative {
             return;
         }
-        let derived = item.attrs.iter().any(|a| matches!(a, Attribute::AutomaticallyDerived));
+        let derived = item
+            .attrs
+            .iter()
+            .any(|a| matches!(a, Attribute::AutomaticallyDerived));
         if let (Some(trait_), Type::ResolvedPath(p)) = (&imp.trait_, &imp.for_)
             && last_segment(&trait_.path) == "Copy"
             && let Some(ty) = self.m.symbol(&p.id)
@@ -623,7 +769,9 @@ impl Extractor<'_, '_, '_> {
             _ => None,
         };
         // A blanket impl over a workspace trait belongs to the trait.
-        let Some(owner) = self_sym.or(trait_sym) else { return };
+        let Some(owner) = self_sym.or(trait_sym) else {
+            return;
+        };
         if let Some(loc) = self.m.location(id)
             && self.b.hidden(owner, &loc.path)
         {
@@ -663,7 +811,12 @@ impl Extractor<'_, '_, '_> {
                 && let Some(method) = self.m.symbol(member_id)
                 && let Some(trait_method) = self.m.by_path(&format!("{trait_display}::{name}"))
             {
-                self.b.exec.dispatch.entry(trait_method).or_default().push(method);
+                self.b
+                    .exec
+                    .dispatch
+                    .entry(trait_method)
+                    .or_default()
+                    .push(method);
             }
             self.member(member_id, owner);
             self.function_relations(member_id, owner, &bounds);
@@ -675,14 +828,19 @@ impl Extractor<'_, '_, '_> {
     /// Parameters in the place of one with a default in the struct's declaration are left out:
     /// they are knobs, like a math kernel, rather than the thing the struct wraps.
     fn adapted_params(&self, self_ty: &RdPath) -> Vec<String> {
-        let Some(ItemEnum::Struct(s)) = self.krate.index.get(&self_ty.id).map(|i| &i.inner) else { return Vec::new() };
-        let Some(GenericArgs::AngleBracketed { args, .. }) = self_ty.args.as_deref() else { return Vec::new() };
+        let Some(ItemEnum::Struct(s)) = self.krate.index.get(&self_ty.id).map(|i| &i.inner) else {
+            return Vec::new();
+        };
+        let Some(GenericArgs::AngleBracketed { args, .. }) = self_ty.args.as_deref() else {
+            return Vec::new();
+        };
         args.iter()
             .zip(&s.generics.params)
             .filter_map(|(arg, param)| match (arg, &param.kind) {
-                (GenericArg::Type(Type::Generic(name)), GenericParamDefKind::Type { default: None, .. }) => {
-                    Some((name, &param.name))
-                }
+                (
+                    GenericArg::Type(Type::Generic(name)),
+                    GenericParamDefKind::Type { default: None, .. },
+                ) => Some((name, &param.name)),
                 _ => None,
             })
             .filter(|(_, declared)| self.holds_param(s, declared))
@@ -698,15 +856,21 @@ impl Extractor<'_, '_, '_> {
             StructKind::Tuple(fields) => fields.iter().flatten().collect(),
             StructKind::Plain { fields, .. } => fields.iter().collect(),
         };
-        fields.iter().any(|f| match self.krate.index.get(*f).map(|i| &i.inner) {
-            Some(ItemEnum::StructField(Type::ResolvedPath(p))) if last_segment(&p.path) == "PhantomData" => false,
-            Some(ItemEnum::StructField(ty)) => {
-                let mut names = Vec::new();
-                generic_names(ty, &mut names);
-                names.iter().any(|n| n == name)
-            }
-            _ => false,
-        })
+        fields
+            .iter()
+            .any(|f| match self.krate.index.get(*f).map(|i| &i.inner) {
+                Some(ItemEnum::StructField(Type::ResolvedPath(p)))
+                    if last_segment(&p.path) == "PhantomData" =>
+                {
+                    false
+                }
+                Some(ItemEnum::StructField(ty)) => {
+                    let mut names = Vec::new();
+                    generic_names(ty, &mut names);
+                    names.iter().any(|n| n == name)
+                }
+                _ => false,
+            })
     }
 
     /// The workspace traits bounding each type parameter, added to `outer`.
@@ -714,12 +878,23 @@ impl Extractor<'_, '_, '_> {
         let mut bounds = outer.clone();
         for param in &generics.params {
             if let GenericParamDefKind::Type { bounds: b, .. } = &param.kind {
-                bounds.entry(param.name.clone()).or_default().extend(self.trait_bounds(b));
+                bounds
+                    .entry(param.name.clone())
+                    .or_default()
+                    .extend(self.trait_bounds(b));
             }
         }
         for pred in &generics.where_predicates {
-            if let WherePredicate::BoundPredicate { type_: Type::Generic(name), bounds: b, .. } = pred {
-                bounds.entry(name.clone()).or_default().extend(self.trait_bounds(b));
+            if let WherePredicate::BoundPredicate {
+                type_: Type::Generic(name),
+                bounds: b,
+                ..
+            } = pred
+            {
+                bounds
+                    .entry(name.clone())
+                    .or_default()
+                    .extend(self.trait_bounds(b));
             }
         }
         bounds
@@ -774,7 +949,13 @@ impl Extractor<'_, '_, '_> {
             | Type::RawPointer { type_: t, .. }
             | Type::BorrowedRef { type_: t, .. } => self.walk(t, bounds, shared, out),
             Type::FunctionPointer(f) => {
-                for t in f.sig.inputs.iter().map(|(_, t)| t).chain(f.sig.output.as_ref()) {
+                for t in f
+                    .sig
+                    .inputs
+                    .iter()
+                    .map(|(_, t)| t)
+                    .chain(f.sig.output.as_ref())
+                {
                     self.walk(t, bounds, shared, out);
                 }
             }
@@ -783,7 +964,13 @@ impl Extractor<'_, '_, '_> {
         }
     }
 
-    fn walk_args(&self, args: &GenericArgs, bounds: &Bounds, shared: bool, out: &mut Vec<(SymId, bool)>) {
+    fn walk_args(
+        &self,
+        args: &GenericArgs,
+        bounds: &Bounds,
+        shared: bool,
+        out: &mut Vec<(SymId, bool)>,
+    ) {
         match args {
             GenericArgs::AngleBracketed { args, .. } => {
                 for arg in args {
@@ -811,7 +998,10 @@ fn is_sent_closure(bounds: &[GenericBound]) -> bool {
             _ => None,
         })
         .collect();
-    names.iter().any(|n| matches!(*n, "Fn" | "FnMut" | "FnOnce")) && names.iter().any(|n| matches!(*n, "Send" | "Sync"))
+    names
+        .iter()
+        .any(|n| matches!(*n, "Fn" | "FnMut" | "FnOnce"))
+        && names.iter().any(|n| matches!(*n, "Send" | "Sync"))
 }
 
 /// For a type named like one end of a channel, whether it is the sending end.
@@ -835,11 +1025,18 @@ fn render_type(ty: &Type) -> String {
                     GenericArg::Lifetime(_) | GenericArg::Infer => None,
                 })
                 .collect();
-            if rendered.is_empty() { String::new() } else { format!("<{}>", rendered.join(", ")) }
+            if rendered.is_empty() {
+                String::new()
+            } else {
+                format!("<{}>", rendered.join(", "))
+            }
         }
         Some(GenericArgs::Parenthesized { inputs, output }) => {
             let inputs: Vec<String> = inputs.iter().map(render_type).collect();
-            let output = output.as_ref().map(|o| format!(" -> {}", render_type(o))).unwrap_or_default();
+            let output = output
+                .as_ref()
+                .map(|o| format!(" -> {}", render_type(o)))
+                .unwrap_or_default();
             format!("({}){output}", inputs.join(", "))
         }
         _ => String::new(),
@@ -847,20 +1044,36 @@ fn render_type(ty: &Type) -> String {
     match ty {
         Type::ResolvedPath(p) => format!("{}{}", last_segment(&p.path), args(&p.args)),
         Type::DynTrait(d) => {
-            let traits: Vec<String> =
-                d.traits.iter().map(|t| format!("{}{}", last_segment(&t.trait_.path), args(&t.trait_.args))).collect();
+            let traits: Vec<String> = d
+                .traits
+                .iter()
+                .map(|t| format!("{}{}", last_segment(&t.trait_.path), args(&t.trait_.args)))
+                .collect();
             format!("dyn {}", traits.join(" + "))
         }
         Type::Generic(name) | Type::Primitive(name) => name.clone(),
-        Type::Tuple(types) => format!("({})", types.iter().map(render_type).collect::<Vec<_>>().join(", ")),
+        Type::Tuple(types) => format!(
+            "({})",
+            types.iter().map(render_type).collect::<Vec<_>>().join(", ")
+        ),
         Type::Slice(t) => format!("[{}]", render_type(t)),
         Type::Array { type_, len } => format!("[{}; {len}]", render_type(type_)),
         Type::Pat { type_, .. } => render_type(type_),
-        Type::BorrowedRef { is_mutable, type_, .. } => {
-            format!("&{}{}", if *is_mutable { "mut " } else { "" }, render_type(type_))
+        Type::BorrowedRef {
+            is_mutable, type_, ..
+        } => {
+            format!(
+                "&{}{}",
+                if *is_mutable { "mut " } else { "" },
+                render_type(type_)
+            )
         }
         Type::RawPointer { is_mutable, type_ } => {
-            format!("*{} {}", if *is_mutable { "mut" } else { "const" }, render_type(type_))
+            format!(
+                "*{} {}",
+                if *is_mutable { "mut" } else { "const" },
+                render_type(type_)
+            )
         }
         Type::ImplTrait(_) => "impl _".to_string(),
         Type::FunctionPointer(_) => "fn(..)".to_string(),
@@ -875,7 +1088,10 @@ fn type_name(ty: &Type) -> String {
         Type::ResolvedPath(p) => p.path.clone(),
         Type::Primitive(name) | Type::Generic(name) => name.clone(),
         Type::Tuple(types) if types.is_empty() => "()".to_string(),
-        Type::Tuple(types) => format!("({})", types.iter().map(type_name).collect::<Vec<_>>().join(", ")),
+        Type::Tuple(types) => format!(
+            "({})",
+            types.iter().map(type_name).collect::<Vec<_>>().join(", ")
+        ),
         Type::BorrowedRef { type_, .. } => format!("&{}", type_name(type_)),
         Type::Slice(t) => format!("[{}]", type_name(t)),
         _ => "_".to_string(),
@@ -932,7 +1148,11 @@ mod tests {
     #[test]
     fn sent_closures_and_channel_ends() {
         let bound = |name: &str| GenericBound::TraitBound {
-            trait_: RdPath { path: name.to_string(), id: Id(0), args: None },
+            trait_: RdPath {
+                path: name.to_string(),
+                id: Id(0),
+                args: None,
+            },
             generic_params: Vec::new(),
             modifier: rustmax_rustdoc::rustdoc_types::TraitBoundModifier::None,
         };
@@ -965,7 +1185,13 @@ mod tests {
                 })),
             })
         };
-        let ty = path("W", vec![Type::Generic("P".to_string()), path("Vec", vec![Type::Generic("Q".to_string())])]);
+        let ty = path(
+            "W",
+            vec![
+                Type::Generic("P".to_string()),
+                path("Vec", vec![Type::Generic("Q".to_string())]),
+            ],
+        );
         let mut names = Vec::new();
         generic_names(&ty, &mut names);
         assert_eq!(names, ["P", "Q"]);

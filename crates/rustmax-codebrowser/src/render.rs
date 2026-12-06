@@ -36,9 +36,23 @@ const MAX_LOCATIONS: usize = 100;
 
 /// Symbol kinds included in the search index.
 const SEARCHABLE_KINDS: &[&str] = &[
-    "Module", "Struct", "Enum", "EnumMember", "Union", "Trait", "TraitMethod", "Function",
-    "Method", "StaticMethod", "Constant", "StaticVariable", "TypeAlias", "Macro", "Field",
-    "AssociatedType", "AssociatedConst",
+    "Module",
+    "Struct",
+    "Enum",
+    "EnumMember",
+    "Union",
+    "Trait",
+    "TraitMethod",
+    "Function",
+    "Method",
+    "StaticMethod",
+    "Constant",
+    "StaticVariable",
+    "TypeAlias",
+    "Macro",
+    "Field",
+    "AssociatedType",
+    "AssociatedConst",
 ];
 
 const BASE_TEMPLATE: &str = include_str!("../templates/base.html");
@@ -166,7 +180,12 @@ pub fn render(site: &Site) -> AnyResult<Stats> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "workspace".to_string());
-    let rendered = site.files.iter().filter(|f| f.text.is_some()).map(|f| f.path.as_str()).collect();
+    let rendered = site
+        .files
+        .iter()
+        .filter(|f| f.text.is_some())
+        .map(|f| f.path.as_str())
+        .collect();
 
     let mut renderer = Renderer {
         site,
@@ -178,14 +197,25 @@ pub fn render(site: &Site) -> AnyResult<Stats> {
         owners: Owners::new([]),
     };
     renderer.packages = renderer.package_views()?;
-    renderer.owners = Owners::new(renderer.packages.values().map(|p| (p.dir.as_str(), p.name.as_str())));
+    renderer.owners = Owners::new(
+        renderer
+            .packages
+            .values()
+            .map(|p| (p.dir.as_str(), p.name.as_str())),
+    );
 
     let assets = site.output.join(ASSET_DIR);
     fs::create_dir_all(assets.join("sym"))?;
     fs::write(assets.join("browse.css"), BROWSE_CSS)?;
     fs::write(assets.join("browse.js"), BROWSE_JS)?;
-    fs::write(assets.join("rustmax-themes.css"), rustmax_rustdoc::assets::THEMES_CSS)?;
-    fs::write(assets.join("rustmax-syntax.css"), rustmax_rustdoc::syntax_css())?;
+    fs::write(
+        assets.join("rustmax-themes.css"),
+        rustmax_rustdoc::assets::THEMES_CSS,
+    )?;
+    fs::write(
+        assets.join("rustmax-syntax.css"),
+        rustmax_rustdoc::syntax_css(),
+    )?;
 
     site.files
         .par_iter()
@@ -200,7 +230,12 @@ pub fn render(site: &Site) -> AnyResult<Stats> {
         files: renderer.rendered.len(),
         directories,
         symbols: site.index.symbols.len(),
-        workspace_symbols: site.index.symbols.iter().filter(|s| s.is_local_to_workspace()).count(),
+        workspace_symbols: site
+            .index
+            .symbols
+            .iter()
+            .filter(|s| s.is_local_to_workspace())
+            .count(),
     })
 }
 
@@ -237,7 +272,8 @@ impl<'a> Renderer<'a> {
                 .dependencies
                 .iter()
                 .map(|d| {
-                    let resolved: Option<&Package> = resolved.and_then(|r| r.get(d.name.as_str()).copied());
+                    let resolved: Option<&Package> =
+                        resolved.and_then(|r| r.get(d.name.as_str()).copied());
                     let member_dir = member_dirs.get(d.name.as_str()).cloned();
                     let version = resolved.map(|p| p.version.clone());
                     let docs_url = match (&member_dir, &version) {
@@ -263,17 +299,23 @@ impl<'a> Renderer<'a> {
             let features = package
                 .features
                 .iter()
-                .map(|(name, enables)| FeatureView { name: name.clone(), enables: enables.clone() })
+                .map(|(name, enables)| FeatureView {
+                    name: name.clone(),
+                    enables: enables.clone(),
+                })
                 .collect();
-            views.insert(dir.clone(), PackageView {
-                name: package.name.clone(),
-                version: package.version.clone(),
-                description: package.description.clone(),
-                dir,
-                targets,
-                deps,
-                features,
-            });
+            views.insert(
+                dir.clone(),
+                PackageView {
+                    name: package.name.clone(),
+                    version: package.version.clone(),
+                    description: package.description.clone(),
+                    dir,
+                    targets,
+                    deps,
+                    features,
+                },
+            );
         }
         Ok(views)
     }
@@ -283,7 +325,11 @@ impl<'a> Renderer<'a> {
     /// `path` is the page's mirrored path: a file path, or a directory path for listings.
     fn base_context(&self, path: &str, is_dir: bool) -> Context {
         let components: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
-        let depth = if is_dir { components.len() } else { components.len().saturating_sub(1) };
+        let depth = if is_dir {
+            components.len()
+        } else {
+            components.len().saturating_sub(1)
+        };
         let root = "../".repeat(depth);
 
         let mut crumbs = vec![Crumb {
@@ -297,7 +343,10 @@ impl<'a> Renderer<'a> {
             } else {
                 Some(format!("{root}{}/index.html", components[..=i].join("/")))
             };
-            crumbs.push(Crumb { name: name.to_string(), url });
+            crumbs.push(Crumb {
+                name: name.to_string(),
+                url,
+            });
         }
 
         let mut ctx = Context::new();
@@ -305,7 +354,10 @@ impl<'a> Renderer<'a> {
         ctx.insert("assets", &format!("{root}{ASSET_DIR}/"));
         ctx.insert("workspace_name", &self.workspace_name);
         ctx.insert("crumbs", &crumbs);
-        ctx.insert("title", components.last().copied().unwrap_or(&self.workspace_name));
+        ctx.insert(
+            "title",
+            components.last().copied().unwrap_or(&self.workspace_name),
+        );
         if let Some(arch) = self.site.arch {
             ctx.insert("arch", &format!("{root}{}system.html", arch.base_url));
         }
@@ -317,7 +369,8 @@ impl<'a> Renderer<'a> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        fs::write(&path, rustmax_rustdoc::compact_html(html)).with_context(|| format!("failed to write {}", path.display()))
+        fs::write(&path, rustmax_rustdoc::compact_html(html))
+            .with_context(|| format!("failed to write {}", path.display()))
     }
 
     fn write_source_page(&self, file: &SourceFile) -> AnyResult<()> {
@@ -326,7 +379,9 @@ impl<'a> Renderer<'a> {
         let root: String = "../".repeat(file.path.matches('/').count());
 
         let document = self.site.index.documents.get(&file.path);
-        let links = document.map(|d| self.links_for(&file.path, &root, d)).unwrap_or_default();
+        let links = document
+            .map(|d| self.links_for(&file.path, &root, d))
+            .unwrap_or_default();
         let syntax = self.highlighter.syntax_for(file.name(), text);
         let lines = self.highlighter.highlight_lines(text, syntax, &links)?;
 
@@ -352,7 +407,9 @@ impl<'a> Renderer<'a> {
             .filter(|items| !items.is_empty())
             .map(|items| outline::render_html(&items));
 
-        let package = (file.name() == "Cargo.toml").then(|| self.packages.get(file.dir())).flatten();
+        let package = (file.name() == "Cargo.toml")
+            .then(|| self.packages.get(file.dir()))
+            .flatten();
 
         ctx.insert("code", &code);
         ctx.insert("locals", &locals);
@@ -385,7 +442,9 @@ impl<'a> Renderer<'a> {
                             format!("class=\"d\" data-s=\"{id}\"")
                         } else if let Some(def) = &symbol.def {
                             match self.page_href(root, path, &def.path) {
-                                Some(href) => format!("data-s=\"{id}\" href=\"{href}#L{}\"", def.line + 1),
+                                Some(href) => {
+                                    format!("data-s=\"{id}\" href=\"{href}#L{}\"", def.line + 1)
+                                }
                                 None => format!("data-s=\"{id}\""),
                             }
                         } else {
@@ -395,7 +454,12 @@ impl<'a> Renderer<'a> {
                     Target::Local(local) if occ.is_def => format!("class=\"d\" data-l=\"{local}\""),
                     Target::Local(local) => format!("data-l=\"{local}\""),
                 };
-                Link { line: occ.line, start: occ.start, end: occ.end, attrs }
+                Link {
+                    line: occ.line,
+                    start: occ.start,
+                    end: occ.end,
+                    attrs,
+                }
             })
             .collect()
     }
@@ -462,10 +526,23 @@ impl<'a> Renderer<'a> {
                 ctx.insert("graph", &self.crate_graph());
                 ctx.insert("packages", &self.package_rows());
                 ctx.insert("file_count", &self.site.files.len());
-                ctx.insert("symbol_count", &self.site.index.symbols.iter().filter(|s| s.is_local_to_workspace()).count());
+                ctx.insert(
+                    "symbol_count",
+                    &self
+                        .site
+                        .index
+                        .symbols
+                        .iter()
+                        .filter(|s| s.is_local_to_workspace())
+                        .count(),
+                );
             }
             let html = self.tera.render("dir.html", &ctx)?;
-            let page = if dir.is_empty() { "index.html".to_string() } else { format!("{dir}/index.html") };
+            let page = if dir.is_empty() {
+                "index.html".to_string()
+            } else {
+                format!("{dir}/index.html")
+            };
             self.write_page(&page, &html)?;
         }
         Ok(dirs.len())
@@ -492,14 +569,27 @@ impl<'a> Renderer<'a> {
     }
 
     /// The rendered Rust files owned by a package, excluding nested packages.
-    fn rust_files_of<'s>(&'s self, package: &'s PackageView) -> impl Iterator<Item = &'s SourceFile> {
+    fn rust_files_of<'s>(
+        &'s self,
+        package: &'s PackageView,
+    ) -> impl Iterator<Item = &'s SourceFile> {
         self.site.files.iter().filter(move |f| {
-            f.text.is_some() && f.path.ends_with(".rs") && self.owners.owner(&f.path) == Some(package.name.as_str())
+            f.text.is_some()
+                && f.path.ends_with(".rs")
+                && self.owners.owner(&f.path) == Some(package.name.as_str())
         })
     }
 
-    fn package_files(&self, package: &PackageView, def_counts: &HashMap<&str, DefCounts>) -> Vec<FileRow> {
-        let prefix_len = if package.dir.is_empty() { 0 } else { package.dir.len() + 1 };
+    fn package_files(
+        &self,
+        package: &PackageView,
+        def_counts: &HashMap<&str, DefCounts>,
+    ) -> Vec<FileRow> {
+        let prefix_len = if package.dir.is_empty() {
+            0
+        } else {
+            package.dir.len() + 1
+        };
         self.rust_files_of(package)
             .map(|f| FileRow {
                 name: f.path[prefix_len..].to_string(),
@@ -513,24 +603,34 @@ impl<'a> Renderer<'a> {
     /// The SVG graph of dependencies among workspace members, for the root page.
     fn crate_graph(&self) -> String {
         let packages: Vec<&PackageView> = self.packages.values().collect();
-        let index_of: HashMap<&str, usize> =
-            packages.iter().enumerate().map(|(i, p)| (p.dir.as_str(), i)).collect();
+        let index_of: HashMap<&str, usize> = packages
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.dir.as_str(), i))
+            .collect();
         let nodes: Vec<graph::Node> = packages
             .iter()
-            .map(|p| graph::Node { name: p.name.clone(), href: dir_index(&p.dir) })
+            .map(|p| graph::Node {
+                name: p.name.clone(),
+                href: dir_index(&p.dir),
+            })
             .collect();
         // One edge per pair, dev only if every dependency between them is dev.
         let mut pairs: BTreeMap<(usize, usize), bool> = BTreeMap::new();
         for (from, p) in packages.iter().enumerate() {
             for d in &p.deps {
-                let Some(to) = d.member_dir.as_deref().and_then(|dir| index_of.get(dir)) else { continue };
+                let Some(to) = d.member_dir.as_deref().and_then(|dir| index_of.get(dir)) else {
+                    continue;
+                };
                 let dev = d.kind.starts_with("dev");
                 let entry = pairs.entry((from, *to)).or_insert(dev);
                 *entry &= dev;
             }
         }
-        let edges: Vec<graph::Edge> =
-            pairs.into_iter().map(|((from, to), dev)| graph::Edge { from, to, dev }).collect();
+        let edges: Vec<graph::Edge> = pairs
+            .into_iter()
+            .map(|((from, to), dev)| graph::Edge { from, to, dev })
+            .collect();
         graph::render_svg(&nodes, &edges)
     }
 
@@ -547,10 +647,19 @@ impl<'a> Renderer<'a> {
         }
         let page = format!("{ASSET_DIR}/deps.html");
         let mut ctx = self.base_context(&page, false);
-        ctx.insert("crumbs", &[
-            Crumb { name: self.workspace_name.clone(), url: Some("../index.html".to_string()) },
-            Crumb { name: "dependency usage".to_string(), url: None },
-        ]);
+        ctx.insert(
+            "crumbs",
+            &[
+                Crumb {
+                    name: self.workspace_name.clone(),
+                    url: Some("../index.html".to_string()),
+                },
+                Crumb {
+                    name: "dependency usage".to_string(),
+                    url: None,
+                },
+            ],
+        );
         ctx.insert("title", "dependency usage");
         ctx.insert("deps", &usage);
         let html = self.tera.render("deps.html", &ctx)?;
@@ -563,7 +672,11 @@ impl<'a> Renderer<'a> {
             .site
             .files
             .iter()
-            .filter_map(|f| f.text.as_deref().map(|t| (f.path.as_str(), t.lines().collect())))
+            .filter_map(|f| {
+                f.text
+                    .as_deref()
+                    .map(|t| (f.path.as_str(), t.lines().collect()))
+            })
             .collect();
         let symbols = &self.site.index.symbols;
         let shard_count = (symbols.len() as u32).div_ceil(SHARD_SIZE);
@@ -576,13 +689,22 @@ impl<'a> Renderer<'a> {
                 entries.insert(id.to_string(), self.symbol_json(id, &lines)?);
             }
             let json = serde_json::to_string(&entries)?;
-            let path = self.site.output.join(ASSET_DIR).join("sym").join(format!("{shard}.js"));
+            let path = self
+                .site
+                .output
+                .join(ASSET_DIR)
+                .join("sym")
+                .join(format!("{shard}.js"));
             fs::write(&path, format!("rmxSymbols({shard},{json});\n"))
                 .with_context(|| format!("failed to write {}", path.display()))
         })
     }
 
-    fn symbol_json(&self, id: SymId, lines: &HashMap<&str, Vec<&str>>) -> AnyResult<serde_json::Value> {
+    fn symbol_json(
+        &self,
+        id: SymId,
+        lines: &HashMap<&str, Vec<&str>>,
+    ) -> AnyResult<serde_json::Value> {
         let symbol = &self.site.index.symbols[id as usize];
         let signature = match &symbol.signature {
             Some(sig) => Some(self.highlighter.highlight_rust(sig)?),
@@ -592,7 +714,11 @@ impl<'a> Renderer<'a> {
         let def = symbol.def.as_ref().and_then(|d| self.def_href(d));
         // Docs generated alongside the browser, or failing that,
         // for symbols outside the workspace, their published docs.
-        let api_url = self.site.docs.zip(symbol.scip.as_ref()).and_then(|(docs, scip)| docs.url(scip));
+        let api_url = self
+            .site
+            .docs
+            .zip(symbol.scip.as_ref())
+            .and_then(|(docs, scip)| docs.url(scip));
         let docs_url = match (&api_url, &symbol.def, &symbol.scip) {
             (None, None, Some(scip)) => Some(scip.docs_url()),
             _ => None,
@@ -625,13 +751,21 @@ impl<'a> Renderer<'a> {
             json!({ "p": t.display_path(), "def": t.def.as_ref().and_then(|d| self.def_href(d)) })
         });
         let package = symbol.scip.as_ref().map(|s| {
-            if s.version.contains('/') { s.package.clone() } else { format!("{} {}", s.package, s.version) }
+            if s.version.contains('/') {
+                s.package.clone()
+            } else {
+                format!("{} {}", s.package, s.version)
+            }
         });
         let arch_url = self
             .site
             .arch
             .filter(|_| symbol.def.is_some())
-            .and_then(|arch| arch.pages.get(&symbol.display_path()).map(|page| format!("{}{page}", arch.base_url)));
+            .and_then(|arch| {
+                arch.pages
+                    .get(&symbol.display_path())
+                    .map(|page| format!("{}{page}", arch.base_url))
+            });
         let mut out = serde_json::Map::new();
         out.insert("p".to_string(), json!(symbol.display_path()));
         let optional = [
@@ -659,7 +793,9 @@ impl<'a> Renderer<'a> {
 
     /// The root-relative href of a definition, if its file was rendered.
     fn def_href(&self, def: &Location) -> Option<String> {
-        self.rendered.contains(def.path.as_str()).then(|| format!("{}.html#L{}", def.path, def.line + 1))
+        self.rendered
+            .contains(def.path.as_str())
+            .then(|| format!("{}.html#L{}", def.path, def.line + 1))
     }
 
     /// Write the symbol and file name search index.
@@ -668,13 +804,26 @@ impl<'a> Renderer<'a> {
         for (id, symbol) in self.site.index.symbols.iter().enumerate() {
             let Some(def) = &symbol.def else { continue };
             let Some(kind) = &symbol.kind else { continue };
-            if !SEARCHABLE_KINDS.contains(&kind.as_str()) || !self.rendered.contains(def.path.as_str()) {
+            if !SEARCHABLE_KINDS.contains(&kind.as_str())
+                || !self.rendered.contains(def.path.as_str())
+            {
                 continue;
             }
-            entries.push(json!([symbol.name, symbol.display_path(), kind, format!("{}.html#L{}", def.path, def.line + 1), id]));
+            entries.push(json!([
+                symbol.name,
+                symbol.display_path(),
+                kind,
+                format!("{}.html#L{}", def.path, def.line + 1),
+                id
+            ]));
         }
         for file in self.site.files.iter().filter(|f| f.text.is_some()) {
-            entries.push(json!([file.name(), file.path, "File", format!("{}.html", file.path)]));
+            entries.push(json!([
+                file.name(),
+                file.path,
+                "File",
+                format!("{}.html", file.path)
+            ]));
         }
         let json = serde_json::to_string(&entries)?;
         let path = self.site.output.join(ASSET_DIR).join("search.js");
@@ -685,7 +834,11 @@ impl<'a> Renderer<'a> {
 
 /// The listing page of a directory, relative to the output root.
 fn dir_index(dir: &str) -> String {
-    if dir.is_empty() { "index.html".to_string() } else { format!("{dir}/index.html") }
+    if dir.is_empty() {
+        "index.html".to_string()
+    } else {
+        format!("{dir}/index.html")
+    }
 }
 
 fn truncate(s: &str, max: usize) -> &str {

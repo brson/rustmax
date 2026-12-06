@@ -92,14 +92,23 @@ pub fn rank(arch: &mut Arch) {
     // Ties go by path, so the order, and everything shown in it, is the same from run to run.
     order.sort_by(|a, b| {
         let (a, b) = (&arch.nodes[*a], &arch.nodes[*b]);
-        b.score.total_cmp(&a.score).then_with(|| a.path.cmp(&b.path)).then_with(|| a.line.cmp(&b.line))
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.line.cmp(&b.line))
     });
     let mut new_id = vec![0; n];
     for (new, old) in order.iter().enumerate() {
         new_id[*old] = new as u32;
     }
-    let mut nodes: Vec<_> = std::mem::take(&mut arch.nodes).into_iter().map(Some).collect();
-    arch.nodes = order.iter().map(|old| nodes[*old].take().expect("each node once")).collect();
+    let mut nodes: Vec<_> = std::mem::take(&mut arch.nodes)
+        .into_iter()
+        .map(Some)
+        .collect();
+    arch.nodes = order
+        .iter()
+        .map(|old| nodes[*old].take().expect("each node once"))
+        .collect();
     for e in &mut arch.edges {
         e.from = new_id[e.from as usize];
         e.to = new_id[e.to as usize];
@@ -136,7 +145,10 @@ fn assign_roles(arch: &mut Arch) {
     }
     let mut seam = vec![false; arch.nodes.len()];
     for e in &arch.edges {
-        if matches!(e.kind, EdgeKind::Bound | EdgeKind::Signature | EdgeKind::Owns | EdgeKind::Shares) {
+        if matches!(
+            e.kind,
+            EdgeKind::Bound | EdgeKind::Signature | EdgeKind::Owns | EdgeKind::Shares
+        ) {
             seam[e.to as usize] = true;
         }
     }
@@ -147,7 +159,10 @@ fn assign_roles(arch: &mut Arch) {
     loop {
         let mut changed = false;
         for e in &arch.edges {
-            let holds = matches!(e.kind, EdgeKind::Implements | EdgeKind::Owns | EdgeKind::Shares);
+            let holds = matches!(
+                e.kind,
+                EdgeKind::Implements | EdgeKind::Owns | EdgeKind::Shares
+            );
             if holds && arch.nodes[e.from as usize].role == Role::Data && behavioral(arch, e.to) {
                 arch.nodes[e.from as usize].role = Role::Component;
                 changed = true;
@@ -231,12 +246,16 @@ fn pagerank(arch: &Arch) -> Vec<f64> {
     let damping = 0.85;
     let mut rank = vec![1.0 / n as f64; n];
     for _ in 0..50 {
-        let dangling: f64 = (0..n).filter(|i| out_weight[*i] == 0.0).map(|i| rank[i]).sum();
+        let dangling: f64 = (0..n)
+            .filter(|i| out_weight[*i] == 0.0)
+            .map(|i| rank[i])
+            .sum();
         let base = (1.0 - damping + damping * dangling) / n as f64;
         let mut next = vec![base; n];
         for e in &arch.edges {
             let from = e.from as usize;
-            next[e.to as usize] += damping * rank[from] * weight(e.kind, e.count) / out_weight[from];
+            next[e.to as usize] +=
+                damping * rank[from] * weight(e.kind, e.count) / out_weight[from];
         }
         rank = next;
     }
@@ -271,7 +290,12 @@ mod tests {
     }
 
     fn edge(from: u32, to: u32, kind: EdgeKind) -> Edge {
-        Edge { from, to, kind, count: 1 }
+        Edge {
+            from,
+            to,
+            kind,
+            count: 1,
+        }
     }
 
     #[test]
@@ -302,7 +326,15 @@ mod tests {
         rank(&mut arch);
         assert_eq!(arch.nodes[0].name, "Device");
         let device = &arch.nodes[0].metrics;
-        assert_eq!((device.impls, device.impl_crates, device.user_crates, device.vocab_crates), (2, 2, 4, 1));
+        assert_eq!(
+            (
+                device.impls,
+                device.impl_crates,
+                device.user_crates,
+                device.vocab_crates
+            ),
+            (2, 2, 4, 1)
+        );
         assert!(device.adapter);
 
         // Edges were renumbered with the nodes.

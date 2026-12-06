@@ -80,12 +80,18 @@ pub struct Prepared {
 pub fn prepare(config: &Config) -> AnyResult<Prepared> {
     let metadata = metadata::Metadata::load(&config.workspace)?;
     let root = &metadata.workspace_root;
-    let output = config.output.clone().unwrap_or_else(|| render::default_output(&metadata));
+    let output = config
+        .output
+        .clone()
+        .unwrap_or_else(|| render::default_output(&metadata));
 
     let scip_path = match &config.scip {
         Some(path) => path.clone(),
         None => {
-            let path = metadata.target_directory.join("rmxbrowse-scip").join("index.scip");
+            let path = metadata
+                .target_directory
+                .join("rmxbrowse-scip")
+                .join("index.scip");
             eprintln!("Indexing {} with rust-analyzer...", root.display());
             index::run_rust_analyzer(root, &path)?;
             path
@@ -100,7 +106,13 @@ pub fn prepare(config: &Config) -> AnyResult<Prepared> {
 
     let excludes = [output.clone(), metadata.target_directory.clone()];
     let files = files::walk(root, &excludes, &config.exclude)?;
-    Ok(Prepared { metadata, scip_path, index, files, output })
+    Ok(Prepared {
+        metadata,
+        scip_path,
+        index,
+        files,
+        output,
+    })
 }
 
 impl Prepared {
@@ -114,7 +126,11 @@ impl Prepared {
 
     /// The workspace-relative paths, with `/` separators, of the files that get pages.
     pub fn rendered_files(&self) -> HashSet<String> {
-        self.files.iter().filter(|f| f.text.is_some()).map(|f| f.path.clone()).collect()
+        self.files
+            .iter()
+            .filter(|f| f.text.is_some())
+            .map(|f| f.path.clone())
+            .collect()
     }
 
     /// The SCIP index the browser was built from.
@@ -140,7 +156,11 @@ impl Prepared {
 
     /// Render the site, linking symbols to `docs` and to `arch` where they have them.
     pub fn render(&self, docs: Option<&Docs>, arch: Option<&ArchLinks>) -> AnyResult<Stats> {
-        eprintln!("Rendering {} files to {}...", self.files.len(), self.output.display());
+        eprintln!(
+            "Rendering {} files to {}...",
+            self.files.len(),
+            self.output.display()
+        );
         if self.output.exists() {
             clear_output(&self.output)?;
         }

@@ -49,7 +49,11 @@ impl ScipSymbol {
         let package = parts.next()?.to_string();
         let version = parts.next()?.to_string();
         let descriptors = parse_descriptors(parts.next()?)?;
-        Some(ScipSymbol { package, version, descriptors })
+        Some(ScipSymbol {
+            package,
+            version,
+            descriptors,
+        })
     }
 
     /// The package name as a Rust identifier.
@@ -80,10 +84,15 @@ impl ScipSymbol {
             match d.suffix {
                 Suffix::TypeParameter | Suffix::Parameter => {}
                 Suffix::Type if d.name == "impl" => {
-                    if let Some(self_ty) = descriptors.next_if(|d| d.suffix == Suffix::TypeParameter) {
+                    if let Some(self_ty) =
+                        descriptors.next_if(|d| d.suffix == Suffix::TypeParameter)
+                    {
                         segments.push(self_ty.name.clone());
                     }
-                    while descriptors.next_if(|d| d.suffix == Suffix::TypeParameter).is_some() {}
+                    while descriptors
+                        .next_if(|d| d.suffix == Suffix::TypeParameter)
+                        .is_some()
+                    {}
                 }
                 _ => segments.push(d.name.clone()),
             }
@@ -101,7 +110,12 @@ impl ScipSymbol {
         let base = if SYSROOT_CRATES.contains(&self.package.as_str()) {
             format!("https://doc.rust-lang.org/{}/", self.package)
         } else {
-            format!("https://docs.rs/{}/{}/{}/", self.package, self.version, self.crate_ident())
+            format!(
+                "https://docs.rs/{}/{}/{}/",
+                self.package,
+                self.version,
+                self.crate_ident()
+            )
         };
         match self.search_query() {
             Some(query) => format!("{base}?search={}", url_encode(&query)),
@@ -143,12 +157,24 @@ fn parse_descriptors(mut s: &str) -> Option<Vec<Descriptor>> {
             b'[' => {
                 let (name, rest) = parse_name(&s[1..])?;
                 let rest = rest.strip_prefix(']')?;
-                (Descriptor { name, suffix: Suffix::TypeParameter }, rest)
+                (
+                    Descriptor {
+                        name,
+                        suffix: Suffix::TypeParameter,
+                    },
+                    rest,
+                )
             }
             b'(' => {
                 let (name, rest) = parse_name(&s[1..])?;
                 let rest = rest.strip_prefix(')')?;
-                (Descriptor { name, suffix: Suffix::Parameter }, rest)
+                (
+                    Descriptor {
+                        name,
+                        suffix: Suffix::Parameter,
+                    },
+                    rest,
+                )
             }
             _ => {
                 let (name, rest) = parse_name(s)?;
@@ -218,7 +244,8 @@ mod tests {
 
     #[test]
     fn parses_type() {
-        let s = ScipSymbol::parse("rust-analyzer cargo serde_core 1.0.229 de/Deserialize#").unwrap();
+        let s =
+            ScipSymbol::parse("rust-analyzer cargo serde_core 1.0.229 de/Deserialize#").unwrap();
         assert_eq!(s.package, "serde_core");
         assert_eq!(s.version, "1.0.229");
         assert_eq!(s.display_path(), "serde_core::de::Deserialize");
@@ -236,7 +263,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.name(), "with_context");
-        assert_eq!(s.display_path(), "anyhow::context::Result<T, E>::with_context");
+        assert_eq!(
+            s.display_path(),
+            "anyhow::context::Result<T, E>::with_context"
+        );
         assert!(s.docs_url().ends_with("?search=with_context"));
     }
 
@@ -246,13 +276,19 @@ mod tests {
             "rust-analyzer cargo std https://github.com/rust-lang/rust/library/std path/Path#new().",
         )
         .unwrap();
-        assert_eq!(s.docs_url(), "https://doc.rust-lang.org/std/?search=Path::new");
+        assert_eq!(
+            s.docs_url(),
+            "https://doc.rust-lang.org/std/?search=Path::new"
+        );
     }
 
     #[test]
     fn crate_root_links_to_docs_root() {
         let s = ScipSymbol::parse("rust-analyzer cargo rustdoc-types 0.56.0 crate/").unwrap();
-        assert_eq!(s.docs_url(), "https://docs.rs/rustdoc-types/0.56.0/rustdoc_types/");
+        assert_eq!(
+            s.docs_url(),
+            "https://docs.rs/rustdoc-types/0.56.0/rustdoc_types/"
+        );
         assert_eq!(s.display_path(), "rustdoc_types");
         assert_eq!(s.name(), "rustdoc-types");
     }
@@ -261,12 +297,16 @@ mod tests {
     fn parses_crate_root_item() {
         let s = ScipSymbol::parse("rust-analyzer cargo anyhow 1.0.104 Result#").unwrap();
         assert_eq!(s.display_path(), "anyhow::Result");
-        assert_eq!(s.docs_url(), "https://docs.rs/anyhow/1.0.104/anyhow/?search=Result");
+        assert_eq!(
+            s.docs_url(),
+            "https://docs.rs/anyhow/1.0.104/anyhow/?search=Result"
+        );
     }
 
     #[test]
     fn parses_inherent_impl_method() {
-        let s = ScipSymbol::parse("rust-analyzer cargo proc-macro2 1.0.107 impl#[Ident]new().").unwrap();
+        let s = ScipSymbol::parse("rust-analyzer cargo proc-macro2 1.0.107 impl#[Ident]new().")
+            .unwrap();
         assert_eq!(s.display_path(), "proc_macro2::Ident::new");
     }
 

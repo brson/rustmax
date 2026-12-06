@@ -58,12 +58,21 @@ pub fn write(arch: &Arch, dir: &Path, links: &Links) -> AnyResult<()> {
 
 pub(super) fn build(arch: &Arch) -> System {
     let crates: Vec<String> = arch.crates.iter().map(|c| c.name.clone()).collect();
-    let index: BTreeMap<&str, usize> = crates.iter().enumerate().map(|(i, c)| (c.as_str(), i)).collect();
+    let index: BTreeMap<&str, usize> = crates
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.as_str(), i))
+        .collect();
     let mut deps: Vec<Dep> = arch
         .crate_deps
         .iter()
         .filter_map(|d| {
-            Some(Dep { from: *index.get(d.from.as_str())?, to: *index.get(d.to.as_str())?, items: d.items.clone(), implied: false })
+            Some(Dep {
+                from: *index.get(d.from.as_str())?,
+                to: *index.get(d.to.as_str())?,
+                items: d.items.clone(),
+                implied: false,
+            })
         })
         .collect();
 
@@ -106,13 +115,18 @@ pub(super) fn build(arch: &Arch) -> System {
         by_root.entry(r).or_default().push(c);
     }
     // Crates alone share one group of standalone crates, last.
-    let (mut subsystems, alone): (Vec<Vec<usize>>, Vec<Vec<usize>>) = by_root.into_values().partition(|g| g.len() > 1);
+    let (mut subsystems, alone): (Vec<Vec<usize>>, Vec<Vec<usize>>) =
+        by_root.into_values().partition(|g| g.len() > 1);
     subsystems.sort_by_key(|g| std::cmp::Reverse(g.len()));
     let alone: Vec<usize> = alone.into_iter().flatten().collect();
     if !alone.is_empty() {
         subsystems.push(alone);
     }
-    System { crates, deps, subsystems }
+    System {
+        crates,
+        deps,
+        subsystems,
+    }
 }
 
 /// A subsystem's name: its crate with the shortest name, or "standalone" for crates on their own.
@@ -126,14 +140,19 @@ pub(super) fn subsystem_name<'a>(system: &'a System, members: &[usize]) -> &'a s
     // or else the shortest name.
     let mut words: BTreeMap<&str, usize> = BTreeMap::new();
     for n in &names {
-        *words.entry(n.split(['-', '_']).next().unwrap_or(n)).or_default() += 1;
+        *words
+            .entry(n.split(['-', '_']).next().unwrap_or(n))
+            .or_default() += 1;
     }
     if let Some((word, count)) = words.into_iter().max_by_key(|(_, count)| *count)
         && count * 2 > names.len()
     {
         return word;
     }
-    names.into_iter().min_by_key(|n| (n.len(), *n)).unwrap_or("")
+    names
+        .into_iter()
+        .min_by_key(|n| (n.len(), *n))
+        .unwrap_or("")
 }
 
 /// A crate's leading exports: its best-ranked items that other crates use.
@@ -148,20 +167,33 @@ pub(super) fn exports(arch: &Arch, krate: &str) -> Vec<NodeId> {
 }
 
 fn names(arch: &Arch, ids: &[NodeId], max: usize) -> String {
-    let shown: Vec<&str> = ids.iter().take(max).map(|id| arch.nodes[*id as usize].name.as_str()).collect();
+    let shown: Vec<&str> = ids
+        .iter()
+        .take(max)
+        .map(|id| arch.nodes[*id as usize].name.as_str())
+        .collect();
     let more = ids.len().saturating_sub(max);
-    let more = if more > 0 { format!(", +{more}") } else { String::new() };
+    let more = if more > 0 {
+        format!(", +{more}")
+    } else {
+        String::new()
+    };
     format!("{}{more}", shown.join(", "))
 }
 
 fn svg(arch: &Arch, system: &System) -> String {
-    let subtitles: Vec<String> = system.crates.iter().map(|c| names(arch, &exports(arch, c), BOX_EXPORTS)).collect();
+    let subtitles: Vec<String> = system
+        .crates
+        .iter()
+        .map(|c| names(arch, &exports(arch, c), BOX_EXPORTS))
+        .collect();
     let widths: Vec<f64> = system
         .crates
         .iter()
         .zip(&subtitles)
         .map(|(c, sub)| {
-            (c.chars().count() as f64 * TITLE_CHAR).max(sub.chars().count() as f64 * SUBTITLE_CHAR) + 2.0 * PADDING
+            (c.chars().count() as f64 * TITLE_CHAR).max(sub.chars().count() as f64 * SUBTITLE_CHAR)
+                + 2.0 * PADDING
         })
         .collect();
 
@@ -170,17 +202,27 @@ fn svg(arch: &Arch, system: &System) -> String {
     let mut frames: Vec<(f64, f64, f64, f64, String)> = Vec::new();
     let (mut x, mut y, mut row_h, mut width) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     for members in &system.subsystems {
-        let local: BTreeMap<usize, usize> = members.iter().enumerate().map(|(i, c)| (*c, i)).collect();
+        let local: BTreeMap<usize, usize> =
+            members.iter().enumerate().map(|(i, c)| (*c, i)).collect();
         let edges: Vec<LayerEdge> = system
             .deps
             .iter()
             .filter(|d| !d.implied)
-            .filter_map(|d| Some(LayerEdge { from: *local.get(&d.from)?, to: *local.get(&d.to)?, layered: true }))
+            .filter_map(|d| {
+                Some(LayerEdge {
+                    from: *local.get(&d.from)?,
+                    to: *local.get(&d.to)?,
+                    layered: true,
+                })
+            })
             .collect();
         let w: Vec<f64> = members.iter().map(|c| widths[*c]).collect();
         let keys: Vec<&str> = members.iter().map(|c| system.crates[*c].as_str()).collect();
         let layout = graph::layered(&w, &keys, &edges, NODE_HEIGHT, V_GAP, None);
-        let (fw, fh) = (layout.width + 2.0 * FRAME_PAD, layout.height + FRAME_HEADER + FRAME_PAD);
+        let (fw, fh) = (
+            layout.width + 2.0 * FRAME_PAD,
+            layout.height + FRAME_HEADER + FRAME_PAD,
+        );
         if x > 0.0 && x + fw > MAX_WIDTH {
             x = 0.0;
             y += row_h + FRAME_GAP;
@@ -190,7 +232,11 @@ fn svg(arch: &Arch, system: &System) -> String {
             let (bx, by, bw) = layout.boxes[i];
             boxes[*c] = (x + FRAME_PAD + bx, y + FRAME_HEADER + by, bw);
         }
-        let title = format!("{} · {} crates", subsystem_name(system, members), members.len());
+        let title = format!(
+            "{} · {} crates",
+            subsystem_name(system, members),
+            members.len()
+        );
         frames.push((x, y, fw, fh, title));
         x += fw + FRAME_GAP;
         width = width.max(x - FRAME_GAP);
@@ -217,9 +263,17 @@ fn svg(arch: &Arch, system: &System) -> String {
         let (fx, fy, fw) = boxes[d.from];
         let (tx, ty, tw) = boxes[d.to];
         let (x1, x2) = (fx + fw / 2.0, tx + tw / 2.0);
-        let (y1, y2) = if ty > fy { (fy + NODE_HEIGHT, ty) } else { (fy, ty + NODE_HEIGHT) };
+        let (y1, y2) = if ty > fy {
+            (fy + NODE_HEIGHT, ty)
+        } else {
+            (fy, ty + NODE_HEIGHT)
+        };
         let bend = (y2 - y1) / 2.0;
-        let path = format!("M{x1:.1} {y1:.1}C{x1:.1} {:.1} {x2:.1} {:.1} {x2:.1} {y2:.1}", y1 + bend, y2 - bend);
+        let path = format!(
+            "M{x1:.1} {y1:.1}C{x1:.1} {:.1} {x2:.1} {:.1} {x2:.1} {y2:.1}",
+            y1 + bend,
+            y2 - bend
+        );
         let label = names(arch, &d.items, EDGE_ITEMS);
         let lw = label.chars().count() as f64 * LABEL_CHAR + 10.0;
         let (lx, ly) = ((x1 + x2) / 2.0, (y1 + y2) / 2.0);
@@ -272,17 +326,27 @@ fn panel_data(arch: &Arch, system: &System, links: &Links) -> Value {
             let exported = exports(arch, name);
             if !exported.is_empty() {
                 let links: Vec<Value> = exported.iter().map(|id| link(*id)).collect();
-                groups.push(json!({ "title": "leading exports", "total": links.len(), "links": links }));
+                groups.push(
+                    json!({ "title": "leading exports", "total": links.len(), "links": links }),
+                );
             }
             for (outgoing, verb) in [(true, "uses from"), (false, "used by")] {
-                for d in system.deps.iter().filter(|d| if outgoing { d.from == c } else { d.to == c }) {
+                for d in system
+                    .deps
+                    .iter()
+                    .filter(|d| if outgoing { d.from == c } else { d.to == c })
+                {
                     let other = if outgoing { d.to } else { d.from };
                     let links: Vec<Value> = d.items.iter().take(12).map(|id| link(*id)).collect();
                     let title = format!("{verb} {}", system.crates[other]);
                     groups.push(json!({ "title": title, "total": d.items.len(), "links": links }));
                 }
             }
-            let summary = arch.crates.iter().find(|k| &k.name == name).and_then(|k| k.summary.clone());
+            let summary = arch
+                .crates
+                .iter()
+                .find(|k| &k.name == name)
+                .and_then(|k| k.summary.clone());
             json!({
                 "name": name,
                 "path": name,
@@ -344,13 +408,30 @@ mod tests {
 
     #[test]
     fn subsystems_and_implied_dependencies() {
-        let krate = |name: &str| CrateInfo { name: name.to_string(), summary: None };
-        let dep = |from: &str, to: &str| CrateDep { from: from.to_string(), to: to.to_string(), items: vec![0] };
+        let krate = |name: &str| CrateInfo {
+            name: name.to_string(),
+            summary: None,
+        };
+        let dep = |from: &str, to: &str| CrateDep {
+            from: from.to_string(),
+            to: to.to_string(),
+            items: vec![0],
+        };
         let arch = Arch {
             target_directory: Default::default(),
-            crates: vec![krate("app"), krate("core"), krate("db"), krate("engine"), krate("tool")],
+            crates: vec![
+                krate("app"),
+                krate("core"),
+                krate("db"),
+                krate("engine"),
+                krate("tool"),
+            ],
             // app uses engine and core; engine uses core. db and tool stand apart.
-            crate_deps: vec![dep("app", "engine"), dep("app", "core"), dep("engine", "core")],
+            crate_deps: vec![
+                dep("app", "engine"),
+                dep("app", "core"),
+                dep("engine", "core"),
+            ],
             nodes: vec![node("Core", "core")],
             edges: Vec::new(),
             exec: Default::default(),
@@ -360,14 +441,23 @@ mod tests {
         assert_eq!(subsystem_name(&system, &system.subsystems[0]), "app");
         let named = |names: &[&str]| System {
             crates: names.iter().map(|n| n.to_string()).collect(),
-            deps: vec![Dep { from: 0, to: 1, items: Vec::new(), implied: false }],
+            deps: vec![Dep {
+                from: 0,
+                to: 1,
+                items: Vec::new(),
+                implied: false,
+            }],
             subsystems: Vec::new(),
         };
         let synth = named(&["synth-core", "synth-dsp", "loudness"]);
         assert_eq!(subsystem_name(&synth, &[0, 1, 2]), "synth");
         assert_eq!(subsystem_name(&system, &system.subsystems[1]), "standalone");
-        let implied: Vec<(usize, usize)> =
-            system.deps.iter().filter(|d| d.implied).map(|d| (d.from, d.to)).collect();
+        let implied: Vec<(usize, usize)> = system
+            .deps
+            .iter()
+            .filter(|d| d.implied)
+            .map(|d| (d.from, d.to))
+            .collect();
         assert_eq!(implied, [(0, 1)]);
     }
 }

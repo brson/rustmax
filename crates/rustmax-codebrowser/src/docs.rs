@@ -33,8 +33,11 @@ impl Docs<'_> {
 
     fn page_url(&self, symbol: &ScipSymbol) -> Option<String> {
         let crate_ident = symbol.crate_ident();
-        let descriptors: Vec<&Descriptor> =
-            symbol.path_descriptors().iter().filter(|d| d.suffix != Suffix::Parameter).collect();
+        let descriptors: Vec<&Descriptor> = symbol
+            .path_descriptors()
+            .iter()
+            .filter(|d| d.suffix != Suffix::Parameter)
+            .collect();
         let Some((last, rest)) = descriptors.split_last() else {
             return self.index.page_url(&crate_ident).map(|(url, _)| url);
         };
@@ -65,7 +68,11 @@ impl Docs<'_> {
                 let owners: Vec<String> = names
                     .iter()
                     .map(|name| join(&modules, name))
-                    .chain(names.iter().filter_map(|name| self.only_type_named(&crate_ident, name)))
+                    .chain(
+                        names
+                            .iter()
+                            .filter_map(|name| self.only_type_named(&crate_ident, name)),
+                    )
                     .collect();
                 if last.suffix == Suffix::TypeParameter {
                     // The impl block itself, `impl#[SelfType][Trait]`, is documented on its type's page.
@@ -90,8 +97,17 @@ impl Docs<'_> {
             if !path.starts_with(&prefix) {
                 continue;
             }
-            let Some((url, kind)) = self.index.page_url(path) else { continue };
-            if !matches!(kind, ItemKind::Struct | ItemKind::Enum | ItemKind::Union | ItemKind::Trait | ItemKind::TypeAlias) {
+            let Some((url, kind)) = self.index.page_url(path) else {
+                continue;
+            };
+            if !matches!(
+                kind,
+                ItemKind::Struct
+                    | ItemKind::Enum
+                    | ItemKind::Union
+                    | ItemKind::Trait
+                    | ItemKind::TypeAlias
+            ) {
                 continue;
             }
             match &found {
@@ -115,7 +131,9 @@ impl Docs<'_> {
     fn member_url(&self, owners: &[String], member: &Descriptor, in_impl: bool) -> Option<String> {
         owners.iter().find_map(|owner| {
             // Variants have entries of their own, leading to their anchor.
-            if let Some((url, ItemKind::Variant)) = self.index.page_url(&format!("{owner}::{}", member.name)) {
+            if let Some((url, ItemKind::Variant)) =
+                self.index.page_url(&format!("{owner}::{}", member.name))
+            {
                 return Some(url);
             }
             let (url, kind) = self.index.page_url(owner)?;
@@ -126,7 +144,9 @@ impl Docs<'_> {
                 _ => "method",
             };
             let anchor = format!("{anchor}.{}", member.name);
-            self.index.has_anchor(&url, &anchor).then(|| format!("{url}#{anchor}"))
+            self.index
+                .has_anchor(&url, &anchor)
+                .then(|| format!("{url}#{anchor}"))
         })
     }
 }
@@ -139,7 +159,10 @@ fn join(modules: &[String], name: &str) -> String {
 /// or `None` for types without a name of their own, like `&str` or `[T]`.
 fn type_name(ty: &str) -> Option<&str> {
     let name = ty.split('<').next().unwrap_or(ty).trim();
-    let is_ident = name.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
+    let is_ident = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_alphanumeric() || c == '_');
     is_ident.then_some(name)
 }
@@ -153,7 +176,14 @@ mod tests {
         let mut index = GlobalItemIndex::default();
         for (path, kind) in items {
             let path: Vec<String> = path.split("::").map(String::from).collect();
-            index.items.insert(path.join("::"), ItemLocation { crate_name: path[0].clone(), path, kind: *kind });
+            index.items.insert(
+                path.join("::"),
+                ItemLocation {
+                    crate_name: path[0].clone(),
+                    path,
+                    kind: *kind,
+                },
+            );
         }
         index
     }
@@ -173,17 +203,41 @@ mod tests {
             ("rtdt::Kind::A", ItemKind::Variant),
             ("rtdt::Trait", ItemKind::Trait),
         ]);
-        let docs = Docs { index: &index, base_url: "../api/".to_string() };
+        let docs = Docs {
+            index: &index,
+            base_url: "../api/".to_string(),
+        };
 
-        assert_eq!(url(&docs, "rtdt 0.1.0 crate/").as_deref(), Some("../api/rtdt/index.html"));
-        assert_eq!(url(&docs, "rtdt 0.1.0 Index#").as_deref(), Some("../api/rtdt/struct.Index.html"));
-        assert_eq!(url(&docs, "rtdt 0.1.0 imp/helper().").as_deref(), Some("../api/rtdt/imp/fn.helper.html"));
-        assert_eq!(url(&docs, "rtdt 0.1.0 Kind#A.").as_deref(), Some("../api/rtdt/enum.Kind.html#variant.A"));
+        assert_eq!(
+            url(&docs, "rtdt 0.1.0 crate/").as_deref(),
+            Some("../api/rtdt/index.html")
+        );
+        assert_eq!(
+            url(&docs, "rtdt 0.1.0 Index#").as_deref(),
+            Some("../api/rtdt/struct.Index.html")
+        );
+        assert_eq!(
+            url(&docs, "rtdt 0.1.0 imp/helper().").as_deref(),
+            Some("../api/rtdt/imp/fn.helper.html")
+        );
+        assert_eq!(
+            url(&docs, "rtdt 0.1.0 Kind#A.").as_deref(),
+            Some("../api/rtdt/enum.Kind.html#variant.A")
+        );
         // Impl blocks, inherent and of traits, are documented on their type's page.
-        assert_eq!(url(&docs, "rtdt 0.1.0 impl#[Index]").as_deref(), Some("../api/rtdt/struct.Index.html"));
-        assert_eq!(url(&docs, "rtdt 0.1.0 impl#[Index][`Add<Self>`]").as_deref(), Some("../api/rtdt/struct.Index.html"));
+        assert_eq!(
+            url(&docs, "rtdt 0.1.0 impl#[Index]").as_deref(),
+            Some("../api/rtdt/struct.Index.html")
+        );
+        assert_eq!(
+            url(&docs, "rtdt 0.1.0 impl#[Index][`Add<Self>`]").as_deref(),
+            Some("../api/rtdt/struct.Index.html")
+        );
         // An impl in another module than its type, which is the only one of its name.
-        assert_eq!(url(&docs, "rtdt 0.1.0 other/impl#[`Kind<'a>`]").as_deref(), Some("../api/rtdt/enum.Kind.html"));
+        assert_eq!(
+            url(&docs, "rtdt 0.1.0 other/impl#[`Kind<'a>`]").as_deref(),
+            Some("../api/rtdt/enum.Kind.html")
+        );
         // Unless the name is ambiguous.
         assert_eq!(url(&docs, "rtdt 0.1.0 other/impl#[Index]"), None);
         // Members link only if the page documents them.

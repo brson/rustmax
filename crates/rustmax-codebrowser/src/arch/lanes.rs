@@ -74,8 +74,12 @@ fn select(arch: &Arch) -> Lanes {
     let mut crossings = vec![0usize; exec.contexts.len()];
     for ch in &exec.channels {
         let mut touched: BTreeSet<u32> = BTreeSet::new();
-        let ends: Vec<Option<u32>> =
-            ch.senders.iter().chain(&ch.receivers).map(|id| arch.nodes[*id as usize].context).collect();
+        let ends: Vec<Option<u32>> = ch
+            .senders
+            .iter()
+            .chain(&ch.receivers)
+            .map(|id| arch.nodes[*id as usize].context)
+            .collect();
         for a in &ends {
             if let Some(c) = a
                 && ends.iter().any(|b| b != a)
@@ -89,7 +93,11 @@ fn select(arch: &Arch) -> Lanes {
     }
     let mut weight = vec![0.0f64; exec.contexts.len()];
     let mut taken = vec![0usize; exec.contexts.len()];
-    for node in arch.nodes.iter().filter(|n| n.role != Role::Value && !n.copy) {
+    for node in arch
+        .nodes
+        .iter()
+        .filter(|n| n.role != Role::Value && !n.copy)
+    {
         if let Some(c) = node.context
             && taken[c as usize] < 5
         {
@@ -113,13 +121,27 @@ fn select(arch: &Arch) -> Lanes {
             _ => groups.push(vec![c]),
         }
     }
-    let sum = |values: &[f64], group: &[u32]| group.iter().map(|c| values[*c as usize]).sum::<f64>();
+    let sum =
+        |values: &[f64], group: &[u32]| group.iter().map(|c| values[*c as usize]).sum::<f64>();
     let crossings: Vec<f64> = crossings.iter().map(|n| *n as f64).collect();
-    groups.sort_by(|a, b| sum(&crossings, b).total_cmp(&sum(&crossings, a)).then(sum(&weight, b).total_cmp(&sum(&weight, a))));
+    groups.sort_by(|a, b| {
+        sum(&crossings, b)
+            .total_cmp(&sum(&crossings, a))
+            .then(sum(&weight, b).total_cmp(&sum(&weight, a)))
+    });
     groups.insert(0, vec![0]);
     groups.truncate(MAX_LANES);
-    let mut lanes: Vec<Lane> = groups.iter().map(|g| Lane { contexts: g.clone(), nodes: Vec::new() }).collect();
-    lanes.push(Lane { contexts: Vec::new(), nodes: Vec::new() });
+    let mut lanes: Vec<Lane> = groups
+        .iter()
+        .map(|g| Lane {
+            contexts: g.clone(),
+            nodes: Vec::new(),
+        })
+        .collect();
+    lanes.push(Lane {
+        contexts: Vec::new(),
+        nodes: Vec::new(),
+    });
     let shared_lane = lanes.len() - 1;
     let lane_of = |id: NodeId| -> Option<usize> {
         let node = &arch.nodes[id as usize];
@@ -134,7 +156,11 @@ fn select(arch: &Arch) -> Lanes {
     let mut pairs: Vec<(NodeId, NodeId, String, ChannelKind)> = Vec::new();
     for ch in &exec.channels {
         let candidates: Vec<(NodeId, NodeId)> = match ch.kind {
-            ChannelKind::Queue => ch.senders.iter().flat_map(|s| ch.receivers.iter().map(move |r| (*s, *r))).collect(),
+            ChannelKind::Queue => ch
+                .senders
+                .iter()
+                .flat_map(|s| ch.receivers.iter().map(move |r| (*s, *r)))
+                .collect(),
             ChannelKind::SharedMemory => ch
                 .senders
                 .iter()
@@ -143,10 +169,12 @@ fn select(arch: &Arch) -> Lanes {
                 .collect(),
         };
         let label = format!("{} · {}", short_item(&ch.item), short_family(&ch.family));
-        let crossing = candidates.into_iter().filter(|(a, b)| match (lane_of(*a), lane_of(*b)) {
-            (Some(la), Some(lb)) => la != lb,
-            _ => false,
-        });
+        let crossing = candidates
+            .into_iter()
+            .filter(|(a, b)| match (lane_of(*a), lane_of(*b)) {
+                (Some(la), Some(lb)) => la != lb,
+                _ => false,
+            });
         for (a, b) in crossing.take(WIRES_PER_CHANNEL) {
             pairs.push((a, b, label.clone(), ch.kind));
         }
@@ -179,14 +207,22 @@ fn select(arch: &Arch) -> Lanes {
     // preferring started contexts, since those are what run shared code.
     let mut wires_with = vec![0usize; lanes.len()];
     for (a, b, _, _) in &pairs {
-        let (la, lb) = (lane_of(*a).expect("crossing pairs have lanes"), lane_of(*b).expect("crossing pairs have lanes"));
+        let (la, lb) = (
+            lane_of(*a).expect("crossing pairs have lanes"),
+            lane_of(*b).expect("crossing pairs have lanes"),
+        );
         if la == shared_lane {
             wires_with[lb] += 1;
         } else if lb == shared_lane {
             wires_with[la] += 1;
         }
     }
-    let best = |lanes: std::ops::Range<usize>| lanes.rev().max_by_key(|l| wires_with[*l]).filter(|l| wires_with[*l] > 0);
+    let best = |lanes: std::ops::Range<usize>| {
+        lanes
+            .rev()
+            .max_by_key(|l| wires_with[*l])
+            .filter(|l| wires_with[*l] > 0)
+    };
     let beside = best(1..shared_lane).or_else(|| best(0..1));
     if let Some(beside) = beside {
         let shared = lanes.pop().expect("the shared lane is last");
@@ -196,7 +232,10 @@ fn select(arch: &Arch) -> Lanes {
     // shows where they start.
     let mut placed: BTreeSet<NodeId> = lanes.iter().flat_map(|l| l.nodes.iter().copied()).collect();
     for lane in lanes.iter_mut().filter(|l| l.nodes.is_empty()) {
-        let entries = lane.contexts.iter().flat_map(|c| &exec.contexts[*c as usize].entry_nodes);
+        let entries = lane
+            .contexts
+            .iter()
+            .flat_map(|c| &exec.contexts[*c as usize].entry_nodes);
         for id in entries {
             if lane.nodes.len() < LANE_BUDGET && placed.insert(*id) {
                 lane.nodes.push(*id);
@@ -206,38 +245,67 @@ fn select(arch: &Arch) -> Lanes {
     lanes.retain(|l| !l.nodes.is_empty());
 
     // Channel ends first, ordered to face the ends they connect to in lanes to the left.
-    let partners: HashMap<NodeId, Vec<NodeId>> = pairs.iter().fold(HashMap::new(), |mut m, (a, b, _, _)| {
-        m.entry(*a).or_insert_with(Vec::new).push(*b);
-        m.entry(*b).or_insert_with(Vec::new).push(*a);
-        m
-    });
+    let partners: HashMap<NodeId, Vec<NodeId>> =
+        pairs.iter().fold(HashMap::new(), |mut m, (a, b, _, _)| {
+            m.entry(*a).or_insert_with(Vec::new).push(*b);
+            m.entry(*b).or_insert_with(Vec::new).push(*a);
+            m
+        });
     let mut position: HashMap<NodeId, f64> = HashMap::new();
     for lane in &mut lanes {
         let key = |id: &NodeId| -> (u8, f64, NodeId) {
-            let placed: Vec<f64> =
-                partners.get(id).into_iter().flatten().filter_map(|p| position.get(p).copied()).collect();
+            let placed: Vec<f64> = partners
+                .get(id)
+                .into_iter()
+                .flatten()
+                .filter_map(|p| position.get(p).copied())
+                .collect();
             match (partners.contains_key(id), placed.is_empty()) {
                 (true, false) => (0, placed.iter().sum::<f64>() / placed.len() as f64, *id),
                 (true, true) => (1, 0.0, *id),
                 (false, _) => (2, 0.0, *id),
             }
         };
-        let mut keyed: Vec<((u8, f64, NodeId), NodeId)> = lane.nodes.iter().map(|id| (key(id), *id)).collect();
-        keyed.sort_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)).then(a.0.2.cmp(&b.0.2)));
+        let mut keyed: Vec<((u8, f64, NodeId), NodeId)> =
+            lane.nodes.iter().map(|id| (key(id), *id)).collect();
+        keyed.sort_by(|a, b| {
+            a.0.0
+                .cmp(&b.0.0)
+                .then(a.0.1.total_cmp(&b.0.1))
+                .then(a.0.2.cmp(&b.0.2))
+        });
         lane.nodes = keyed.into_iter().map(|(_, id)| id).collect();
         for (i, id) in lane.nodes.iter().enumerate() {
             position.insert(*id, i as f64);
         }
     }
 
-    let boxes: Vec<(NodeId, usize)> =
-        lanes.iter().enumerate().flat_map(|(l, lane)| lane.nodes.iter().map(move |id| (*id, l))).collect();
-    let index: HashMap<NodeId, usize> = boxes.iter().enumerate().map(|(i, (id, _))| (*id, i)).collect();
+    let boxes: Vec<(NodeId, usize)> = lanes
+        .iter()
+        .enumerate()
+        .flat_map(|(l, lane)| lane.nodes.iter().map(move |id| (*id, l)))
+        .collect();
+    let index: HashMap<NodeId, usize> = boxes
+        .iter()
+        .enumerate()
+        .map(|(i, (id, _))| (*id, i))
+        .collect();
     let wires = pairs
         .into_iter()
-        .filter_map(|(a, b, label, kind)| Some(Wire { from: *index.get(&a)?, to: *index.get(&b)?, label, kind }))
+        .filter_map(|(a, b, label, kind)| {
+            Some(Wire {
+                from: *index.get(&a)?,
+                to: *index.get(&b)?,
+                label,
+                kind,
+            })
+        })
         .collect();
-    Lanes { lanes, boxes, wires }
+    Lanes {
+        lanes,
+        boxes,
+        wires,
+    }
 }
 
 /// The last segments of an item type as written, enough to name it.
@@ -272,9 +340,15 @@ fn lane_heading(arch: &Arch, lane: &Lane) -> (String, String) {
         [c, ..] => {
             let ctx = &arch.exec.contexts[c as usize];
             match ctx.kind {
-                ContextKind::Caller => (ctx.name.clone(), "not started by the workspace".to_string()),
+                ContextKind::Caller => {
+                    (ctx.name.clone(), "not started by the workspace".to_string())
+                }
                 kind => {
-                    let via = ctx.via.as_deref().map(|v| format!(" via {v}")).unwrap_or_default();
+                    let via = ctx
+                        .via
+                        .as_deref()
+                        .map(|v| format!(" via {v}"))
+                        .unwrap_or_default();
                     (ctx.name.clone(), format!("{}{via}", kind.name()))
                 }
             }
@@ -298,12 +372,14 @@ fn box_text(arch: &Arch, id: NodeId) -> (String, String) {
 }
 
 fn text_width(title: &str, subtitle: &str) -> f64 {
-    (title.chars().count() as f64 * TITLE_CHAR).max(subtitle.chars().count() as f64 * SUBTITLE_CHAR) + 2.0 * PADDING
+    (title.chars().count() as f64 * TITLE_CHAR).max(subtitle.chars().count() as f64 * SUBTITLE_CHAR)
+        + 2.0 * PADDING
 }
 
 fn svg(arch: &Arch, lanes: &Lanes) -> String {
     let n_lanes = lanes.lanes.len();
-    let headings: Vec<(String, String)> = lanes.lanes.iter().map(|l| lane_heading(arch, l)).collect();
+    let headings: Vec<(String, String)> =
+        lanes.lanes.iter().map(|l| lane_heading(arch, l)).collect();
     // Every box in a lane is as wide as the lane.
     let lane_w: Vec<f64> = (0..n_lanes)
         .map(|l| {
@@ -344,14 +420,19 @@ fn svg(arch: &Arch, lanes: &Lanes) -> String {
     }
     let anchor_y = |b: usize, right: bool, w: usize| -> f64 {
         let list = &ends[&(b, right)];
-        let k = list.iter().position(|x| *x == w).expect("each wire end is listed");
+        let k = list
+            .iter()
+            .position(|x| *x == w)
+            .expect("each wire end is listed");
         box_y[b] + NODE_HEIGHT * (k + 1) as f64 / (list.len() + 1) as f64
     };
 
     let spans_lanes = |w: &Wire| lanes.boxes[w.from].1.abs_diff(lanes.boxes[w.to].1) > 1;
     let gutter = |y: f64| {
         let pitch = NODE_HEIGHT + ROW_GAP;
-        let k = ((y - HEADER + ROW_GAP / 2.0) / pitch).round().clamp(1.0, rows);
+        let k = ((y - HEADER + ROW_GAP / 2.0) / pitch)
+            .round()
+            .clamp(1.0, rows);
         HEADER + k * pitch - ROW_GAP / 2.0
     };
     // Each wire's label sits in the gap beside its sender, facing the receiver.
@@ -360,7 +441,11 @@ fn svg(arch: &Arch, lanes: &Lanes) -> String {
         let l = lanes.boxes[w.from].1;
         if rightward(w) { l } else { l - 1 }
     };
-    let label_w: Vec<f64> = lanes.wires.iter().map(|w| w.label.chars().count() as f64 * LABEL_CHAR + 12.0).collect();
+    let label_w: Vec<f64> = lanes
+        .wires
+        .iter()
+        .map(|w| w.label.chars().count() as f64 * LABEL_CHAR + 12.0)
+        .collect();
     let mut gap_w = vec![MIN_GAP; n_lanes.saturating_sub(1)];
     for (w, wire) in lanes.wires.iter().enumerate() {
         let g = gap_of(wire);
@@ -406,7 +491,11 @@ fn svg(arch: &Arch, lanes: &Lanes) -> String {
 
     for (l, lane) in lanes.lanes.iter().enumerate() {
         let (title, subtitle) = &headings[l];
-        let shared = if lane.contexts.is_empty() { " lane-shared" } else { "" };
+        let shared = if lane.contexts.is_empty() {
+            " lane-shared"
+        } else {
+            ""
+        };
         write!(
             s,
             r#"<g class="lane{shared}" transform="translate({:.1} 0)"><rect width="{:.1}" height="{height:.1}" rx="6"/><text class="lt1" x="{LANE_PAD}" y="22">{}</text><text class="lt2" x="{LANE_PAD}" y="39">{}</text></g>"#,
@@ -422,12 +511,27 @@ fn svg(arch: &Arch, lanes: &Lanes) -> String {
     for (w, wire) in lanes.wires.iter().enumerate() {
         let right = rightward(wire);
         let dir = if right { 1.0 } else { -1.0 };
-        let (y1, y2, ly) = (anchor_y(wire.from, right, w), anchor_y(wire.to, !right, w), label_y[w]);
-        let x1 = if right { box_x(wire.from) + box_w(wire.from) } else { box_x(wire.from) };
-        let x2 = if right { box_x(wire.to) } else { box_x(wire.to) + box_w(wire.to) };
+        let (y1, y2, ly) = (
+            anchor_y(wire.from, right, w),
+            anchor_y(wire.to, !right, w),
+            label_y[w],
+        );
+        let x1 = if right {
+            box_x(wire.from) + box_w(wire.from)
+        } else {
+            box_x(wire.from)
+        };
+        let x2 = if right {
+            box_x(wire.to)
+        } else {
+            box_x(wire.to) + box_w(wire.to)
+        };
         let g = gap_of(wire);
         let center = lane_x[g] + lane_w[g] + gap_w[g] / 2.0;
-        let (near, far) = (center - dir * label_w[w] / 2.0, center + dir * label_w[w] / 2.0);
+        let (near, far) = (
+            center - dir * label_w[w] / 2.0,
+            center + dir * label_w[w] / 2.0,
+        );
         // Run straight to the gap beside the receiver, then turn into it.
         let to_lane = lanes.boxes[wire.to].1;
         let turn = if !spans_lanes(wire) {
@@ -481,14 +585,24 @@ fn svg(arch: &Arch, lanes: &Lanes) -> String {
 
 /// Which contexts call each method of the leading traits, as a table with a column per lane.
 fn lifecycles(arch: &Arch, lanes: &Lanes) -> String {
-    let shown: Vec<&Lifecycle> =
-        arch.exec.lifecycles.iter().filter(|l| super::report::shows_lifecycle(arch, l)).take(MAX_LIFECYCLES).collect();
+    let shown: Vec<&Lifecycle> = arch
+        .exec
+        .lifecycles
+        .iter()
+        .filter(|l| super::report::shows_lifecycle(arch, l))
+        .take(MAX_LIFECYCLES)
+        .collect();
     // A column for each lane whose contexts call some method shown.
-    let calls = |m: &LifecycleMethod, lane: &Lane| lane.contexts.iter().any(|c| m.contexts.contains(c));
+    let calls =
+        |m: &LifecycleMethod, lane: &Lane| lane.contexts.iter().any(|c| m.contexts.contains(c));
     let columns: Vec<&Lane> = lanes
         .lanes
         .iter()
-        .filter(|lane| shown.iter().any(|l| l.methods.iter().any(|m| calls(m, lane))))
+        .filter(|lane| {
+            shown
+                .iter()
+                .any(|l| l.methods.iter().any(|m| calls(m, lane)))
+        })
         .collect();
     let mut s = String::new();
     s.push_str(r#"<section class="below"><h2>Trait lifecycles</h2><p class="note">Which contexts call each method, following calls from where each context starts, through trait methods to their implementations.</p><table class="life"><thead><tr><th>method</th>"#);
@@ -497,12 +611,22 @@ fn lifecycles(arch: &Arch, lanes: &Lanes) -> String {
     }
     s.push_str("</tr></thead><tbody>");
     for l in shown {
-        write!(s, r#"<tr class="trait"><td colspan="{}">{}</td></tr>"#, columns.len() + 1, escape(&arch.nodes[l.trait_ as usize].name)).unwrap();
+        write!(
+            s,
+            r#"<tr class="trait"><td colspan="{}">{}</td></tr>"#,
+            columns.len() + 1,
+            escape(&arch.nodes[l.trait_ as usize].name)
+        )
+        .unwrap();
         for m in &l.methods {
             let class = if m.receiver { "" } else { r#" class="assoc""# };
             write!(s, "<tr{class}><td>{}</td>", escape(&m.name)).unwrap();
             for lane in &columns {
-                let cell = if calls(m, lane) { r#"<i class="dot" title="called"></i>"# } else { "" };
+                let cell = if calls(m, lane) {
+                    r#"<i class="dot" title="called"></i>"#
+                } else {
+                    ""
+                };
                 write!(s, "<td>{cell}</td>").unwrap();
             }
             s.push_str("</tr>");
@@ -527,7 +651,10 @@ fn context_table(arch: &Arch, links: &Links) -> String {
             (Some(file), None) => format!("{}:{}", escape(file), ctx.line + 1),
             (None, _) => String::new(),
         };
-        let spawner = ctx.spawner.map(|n| escape(&arch.nodes[n as usize].name)).unwrap_or_default();
+        let spawner = ctx
+            .spawner
+            .map(|n| escape(&arch.nodes[n as usize].name))
+            .unwrap_or_default();
         write!(
             s,
             r#"<tr><td>{}</td><td>{}</td><td>{}</td><td>{spawner}</td><td>{site}</td><td class="num">{}</td><td>{}</td></tr>"#,
@@ -544,13 +671,22 @@ fn context_table(arch: &Arch, links: &Links) -> String {
 
 fn panel_data(arch: &Arch, lanes: &Lanes, links: &Links) -> Value {
     let source_base = links.source.as_deref();
-    let shown: HashMap<NodeId, usize> = lanes.boxes.iter().enumerate().map(|(i, (id, _))| (*id, i)).collect();
+    let shown: HashMap<NodeId, usize> = lanes
+        .boxes
+        .iter()
+        .enumerate()
+        .map(|(i, (id, _))| (*id, i))
+        .collect();
     let href = |id: NodeId| {
         let node = &arch.nodes[id as usize];
         source_base.map(|base| format!("{base}{}.html#L{}", node.file, node.line + 1))
     };
     let link = |id: NodeId| json!([arch.nodes[id as usize].name, shown.get(&id), href(id)]);
-    let items: Vec<Value> = lanes.boxes.iter().map(|(id, _)| view::node_panel(arch, *id, &link, &href, links)).collect();
+    let items: Vec<Value> = lanes
+        .boxes
+        .iter()
+        .map(|(id, _)| view::node_panel(arch, *id, &link, &href, links))
+        .collect();
     json!(items)
 }
 

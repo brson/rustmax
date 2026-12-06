@@ -14,8 +14,8 @@ mod lanes;
 mod markdown;
 mod own;
 mod rank;
-mod spine;
 mod report;
+mod spine;
 mod system;
 mod view;
 
@@ -26,11 +26,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-pub use exec::{Channel, ChannelKind, Context, ContextKind, Exec, Lifecycle, LifecycleMethod};
-pub use spine::{Note, Spine, Step, StepKind};
 pub use diff::diff;
+pub use exec::{Channel, ChannelKind, Context, ContextKind, Exec, Lifecycle, LifecycleMethod};
 pub use markdown::markdown;
 pub use report::report;
+pub use spine::{Note, Spine, Step, StepKind};
 pub use view::Budget;
 
 /// Options for analyzing a workspace.
@@ -92,24 +92,29 @@ impl Overrides {
         if !path.exists() {
             return Ok(None);
         }
-        let text = std::fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
-        let overrides = rmx::toml::from_str(&text).with_context(|| format!("failed to parse {}", path.display()))?;
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("failed to read {}", path.display()))?;
+        let overrides = rmx::toml::from_str(&text)
+            .with_context(|| format!("failed to parse {}", path.display()))?;
         Ok(Some(overrides))
     }
 
     /// The hidden path prefix covering an item path, if any.
     fn hiding(&self, path: &str) -> Option<&str> {
         let path = without_generics(path);
-        self.hide
-            .paths
-            .iter()
-            .map(String::as_str)
-            .find(|p| path == *p || path.strip_prefix(p).is_some_and(|rest| rest.starts_with("::")))
+        self.hide.paths.iter().map(String::as_str).find(|p| {
+            path == *p
+                || path
+                    .strip_prefix(p)
+                    .is_some_and(|rest| rest.starts_with("::"))
+        })
     }
 
     /// The name given to a function's context, by its path.
     fn context_name(&self, path: &str) -> Option<&str> {
-        self.contexts.get(without_generics(path).as_str()).map(String::as_str)
+        self.contexts
+            .get(without_generics(path).as_str())
+            .map(String::as_str)
     }
 }
 
@@ -275,15 +280,26 @@ pub enum EdgeKind {
 impl Arch {
     /// Read a graph written by [`write_site`] as `arch.json`.
     pub fn load(path: &Path) -> AnyResult<Arch> {
-        let text = std::fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
-        rmx::serde_json::from_str(&text).with_context(|| format!("failed to parse {}", path.display()))
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("failed to read {}", path.display()))?;
+        rmx::serde_json::from_str(&text)
+            .with_context(|| format!("failed to parse {}", path.display()))
     }
 
     /// The key abstractions: the leading traits, components, and data, within `budget`, best ranked first.
     pub fn key_nodes(&self, budget: Budget) -> Vec<NodeId> {
         let mut keys = Vec::new();
-        for (role, count) in [(Role::Trait, budget.traits), (Role::Component, budget.components), (Role::Data, budget.data)] {
-            let chosen = self.nodes.iter().enumerate().filter(|(_, n)| n.role == role && !n.copy).take(count);
+        for (role, count) in [
+            (Role::Trait, budget.traits),
+            (Role::Component, budget.components),
+            (Role::Data, budget.data),
+        ] {
+            let chosen = self
+                .nodes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| n.role == role && !n.copy)
+                .take(count);
             keys.extend(chosen.map(|(id, _)| id as NodeId));
         }
         keys
@@ -297,7 +313,10 @@ pub fn analyze(config: &Config) -> AnyResult<Arch> {
     let scip_path = match &config.scip {
         Some(path) => path.clone(),
         None => {
-            let path = metadata.target_directory.join("rmxbrowse-scip").join("index.scip");
+            let path = metadata
+                .target_directory
+                .join("rmxbrowse-scip")
+                .join("index.scip");
             eprintln!("Indexing {} with rust-analyzer...", root.display());
             index::run_rust_analyzer(root, &path)?;
             path
@@ -337,7 +356,9 @@ pub struct Links {
 /// if one has been built in its default place, `target/rmxbrowse`.
 /// Returns the output directory.
 pub fn write_site(arch: &Arch, output: Option<&Path>, budget: Budget) -> AnyResult<PathBuf> {
-    let output = output.map(Path::to_path_buf).unwrap_or_else(|| arch.target_directory.join("rmxarch"));
+    let output = output
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| arch.target_directory.join("rmxarch"));
     let browser = arch.target_directory.join("rmxbrowse");
     let source = browser.join("_rmx").join("browse.js").exists().then(|| {
         if output == arch.target_directory.join("rmxarch") {
@@ -346,20 +367,35 @@ pub fn write_site(arch: &Arch, output: Option<&Path>, budget: Budget) -> AnyResu
             format!("file://{}/", browser.display())
         }
     });
-    write_site_linked(arch, &output, budget, &Links { source, ..default() })?;
+    write_site_linked(
+        arch,
+        &output,
+        budget,
+        &Links {
+            source,
+            ..default()
+        },
+    )?;
     Ok(output)
 }
 
 /// Write the site to `output`, as [`write_site`] does, linking where `links` says.
-pub fn write_site_linked(arch: &Arch, output: &Path, budget: Budget, links: &Links) -> AnyResult<()> {
-    std::fs::create_dir_all(output).with_context(|| format!("failed to create {}", output.display()))?;
+pub fn write_site_linked(
+    arch: &Arch,
+    output: &Path,
+    budget: Budget,
+    links: &Links,
+) -> AnyResult<()> {
+    std::fs::create_dir_all(output)
+        .with_context(|| format!("failed to create {}", output.display()))?;
     view::write(arch, output, budget, links)?;
     lanes::write(arch, output, links)?;
     system::write(arch, output, links)?;
     own::write(arch, output, links)?;
     spine::write(arch, output, links)?;
     let md = output.join("arch.md");
-    std::fs::write(&md, markdown(arch, budget)).with_context(|| format!("failed to write {}", md.display()))?;
+    std::fs::write(&md, markdown(arch, budget))
+        .with_context(|| format!("failed to write {}", md.display()))?;
     let json = output.join("arch.json");
     std::fs::write(&json, rmx::serde_json::to_string_pretty(arch)?)
         .with_context(|| format!("failed to write {}", json.display()))?;
@@ -427,9 +463,18 @@ mod tests {
 
     #[test]
     fn first_sentences() {
-        assert_eq!(first_sentence("Does a thing. Then more.").as_deref(), Some("Does a thing."));
-        assert_eq!(first_sentence("Wraps\nlines.\n\nSecond paragraph.").as_deref(), Some("Wraps lines."));
-        assert_eq!(first_sentence("Uses `a.b` calls").as_deref(), Some("Uses `a.b` calls"));
+        assert_eq!(
+            first_sentence("Does a thing. Then more.").as_deref(),
+            Some("Does a thing.")
+        );
+        assert_eq!(
+            first_sentence("Wraps\nlines.\n\nSecond paragraph.").as_deref(),
+            Some("Wraps lines.")
+        );
+        assert_eq!(
+            first_sentence("Uses `a.b` calls").as_deref(),
+            Some("Uses `a.b` calls")
+        );
         assert_eq!(first_sentence("# Heading"), None);
         assert_eq!(first_sentence(""), None);
     }

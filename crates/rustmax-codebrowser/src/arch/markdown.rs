@@ -63,7 +63,11 @@ fn subsystems(arch: &Arch, w: &mut String) {
         ordered.sort_by_key(|c| (std::cmp::Reverse(depends_on(*c)), system.crates[*c].clone()));
         for c in ordered {
             let krate = &system.crates[c];
-            let summary = arch.crates.iter().find(|k| &k.name == krate).and_then(|k| k.summary.as_deref());
+            let summary = arch
+                .crates
+                .iter()
+                .find(|k| &k.name == krate)
+                .and_then(|k| k.summary.as_deref());
             write!(w, "- `{krate}`:").unwrap();
             if let Some(summary) = summary {
                 write!(w, " {summary}").unwrap();
@@ -90,11 +94,27 @@ fn subsystems(arch: &Arch, w: &mut String) {
 
 fn abstractions(arch: &Arch, budget: Budget, w: &mut String) {
     writeln!(w, "## Key abstractions\n").unwrap();
-    for (role, title) in [(Role::Trait, "Traits"), (Role::Component, "Components"), (Role::Data, "Data")] {
+    for (role, title) in [
+        (Role::Trait, "Traits"),
+        (Role::Component, "Components"),
+        (Role::Data, "Data"),
+    ] {
         writeln!(w, "### {title}\n").unwrap();
-        for id in arch.key_nodes(budget).into_iter().filter(|id| arch.nodes[*id as usize].role == role) {
+        for id in arch
+            .key_nodes(budget)
+            .into_iter()
+            .filter(|id| arch.nodes[*id as usize].role == role)
+        {
             let node = &arch.nodes[id as usize];
-            write!(w, "- `{}` in `{}` (`{}:{}`)", node.name, node.krate, node.file, node.line + 1).unwrap();
+            write!(
+                w,
+                "- `{}` in `{}` (`{}:{}`)",
+                node.name,
+                node.krate,
+                node.file,
+                node.line + 1
+            )
+            .unwrap();
             if let Some(summary) = &node.summary {
                 write!(w, ": {summary}").unwrap();
             }
@@ -110,7 +130,10 @@ fn abstractions(arch: &Arch, budget: Budget, w: &mut String) {
                         code_list(arch, &impls[..impls.len().min(MAX_RELATED)])
                     ));
                 }
-                for (kind, outgoing, label) in [(EdgeKind::Adapts, false, "adapted from"), (EdgeKind::Adapts, true, "adapts to")] {
+                for (kind, outgoing, label) in [
+                    (EdgeKind::Adapts, false, "adapted from"),
+                    (EdgeKind::Adapts, true, "adapts to"),
+                ] {
                     let others = related(arch, id, kind, outgoing);
                     if !others.is_empty() {
                         facts.push(format!("{label} {}", capped(arch, &others)));
@@ -146,8 +169,11 @@ fn abstractions(arch: &Arch, budget: Budget, w: &mut String) {
                 }
             }
             if !node.contexts.is_empty() {
-                let names: Vec<String> =
-                    node.contexts.iter().map(|c| arch.exec.contexts[*c as usize].name.clone()).collect();
+                let names: Vec<String> = node
+                    .contexts
+                    .iter()
+                    .map(|c| arch.exec.contexts[*c as usize].name.clone())
+                    .collect();
                 facts.push(format!("runs in {}", names.join(", ")));
             }
             for fact in facts {
@@ -167,14 +193,22 @@ fn execution(arch: &Arch, w: &mut String) {
             continue;
         }
         match ctx.kind {
-            ContextKind::Caller => write!(w, "- {}: code nothing in the workspace starts", ctx.name).unwrap(),
+            ContextKind::Caller => {
+                write!(w, "- {}: code nothing in the workspace starts", ctx.name).unwrap()
+            }
             kind => {
                 write!(w, "- {}: {}", ctx.name, kind.name()).unwrap();
                 if let Some(via) = &ctx.via {
                     write!(w, " via `{via}`").unwrap();
                 }
                 if let (Some(spawner), Some(file)) = (ctx.spawner, &ctx.file) {
-                    write!(w, " in `{}` (`{file}:{}`)", arch.nodes[spawner as usize].name, ctx.line + 1).unwrap();
+                    write!(
+                        w,
+                        " in `{}` (`{file}:{}`)",
+                        arch.nodes[spawner as usize].name,
+                        ctx.line + 1
+                    )
+                    .unwrap();
                 }
             }
         }
@@ -199,7 +233,12 @@ fn execution(arch: &Arch, w: &mut String) {
         .channels
         .iter()
         .filter(|ch| {
-            let contexts: Vec<Option<u32>> = ch.senders.iter().chain(&ch.receivers).map(context_of).collect();
+            let contexts: Vec<Option<u32>> = ch
+                .senders
+                .iter()
+                .chain(&ch.receivers)
+                .map(context_of)
+                .collect();
             contexts.iter().any(|c| *c != contexts[0])
         })
         .collect();
@@ -209,7 +248,9 @@ fn execution(arch: &Arch, w: &mut String) {
             let mut seen = std::collections::HashSet::new();
             ids.iter()
                 .map(|id| {
-                    let where_ = context_of(id).map(|c| exec.contexts[c as usize].name.as_str()).unwrap_or("shared");
+                    let where_ = context_of(id)
+                        .map(|c| exec.contexts[c as usize].name.as_str())
+                        .unwrap_or("shared");
                     format!("`{}` ({where_})", arch.nodes[*id as usize].name)
                 })
                 .filter(|entry| seen.insert(entry.clone()))
@@ -236,8 +277,12 @@ fn execution(arch: &Arch, w: &mut String) {
         writeln!(w).unwrap();
     }
 
-    let shown: Vec<_> =
-        exec.lifecycles.iter().filter(|l| super::report::shows_lifecycle(arch, l)).take(MAX_LIFECYCLES).collect();
+    let shown: Vec<_> = exec
+        .lifecycles
+        .iter()
+        .filter(|l| super::report::shows_lifecycle(arch, l))
+        .take(MAX_LIFECYCLES)
+        .collect();
     if !shown.is_empty() {
         writeln!(w, "### Trait lifecycles\n").unwrap();
         writeln!(w, "Which contexts call each method.\n").unwrap();
@@ -246,12 +291,26 @@ fn execution(arch: &Arch, w: &mut String) {
                 .methods
                 .iter()
                 .map(|m| {
-                    let names: Vec<&str> = m.contexts.iter().map(|c| exec.contexts[*c as usize].name.as_str()).collect();
-                    let names = if names.is_empty() { "none".to_string() } else { names.join(", ") };
+                    let names: Vec<&str> = m
+                        .contexts
+                        .iter()
+                        .map(|c| exec.contexts[*c as usize].name.as_str())
+                        .collect();
+                    let names = if names.is_empty() {
+                        "none".to_string()
+                    } else {
+                        names.join(", ")
+                    };
                     format!("`{}` ({names})", m.name)
                 })
                 .collect();
-            writeln!(w, "- `{}`: {}", arch.nodes[l.trait_ as usize].name, methods.join("; ")).unwrap();
+            writeln!(
+                w,
+                "- `{}`: {}",
+                arch.nodes[l.trait_ as usize].name,
+                methods.join("; ")
+            )
+            .unwrap();
         }
         writeln!(w).unwrap();
     }
@@ -299,7 +358,11 @@ mod tests {
         Node {
             path: format!("{krate}::{name}"),
             name: name.to_string(),
-            kind: if role == Role::Trait { NodeKind::Trait } else { NodeKind::Struct },
+            kind: if role == Role::Trait {
+                NodeKind::Trait
+            } else {
+                NodeKind::Struct
+            },
             krate: krate.to_string(),
             file: format!("{krate}/src/lib.rs"),
             line: 9,
@@ -320,22 +383,45 @@ mod tests {
     #[test]
     fn renders_subsystems_and_abstractions() {
         let mut engine = node("Engine", Role::Component, "engine");
-        engine.holds = vec![Field { name: "devices".to_string(), ty: "Vec<Box<dyn Device>>".to_string(), targets: vec![0], shared: false }];
+        engine.holds = vec![Field {
+            name: "devices".to_string(),
+            ty: "Vec<Box<dyn Device>>".to_string(),
+            targets: vec![0],
+            shared: false,
+        }];
         let arch = Arch {
             target_directory: Default::default(),
             crates: vec![
-                CrateInfo { name: "core".to_string(), summary: Some("Core types.".to_string()) },
-                CrateInfo { name: "engine".to_string(), summary: None },
+                CrateInfo {
+                    name: "core".to_string(),
+                    summary: Some("Core types.".to_string()),
+                },
+                CrateInfo {
+                    name: "engine".to_string(),
+                    summary: None,
+                },
             ],
-            crate_deps: vec![CrateDep { from: "engine".to_string(), to: "core".to_string(), items: vec![0] }],
+            crate_deps: vec![CrateDep {
+                from: "engine".to_string(),
+                to: "core".to_string(),
+                items: vec![0],
+            }],
             nodes: vec![node("Device", Role::Trait, "core"), engine],
-            edges: vec![Edge { from: 1, to: 0, kind: EdgeKind::Owns, count: 1 }],
+            edges: vec![Edge {
+                from: 1,
+                to: 0,
+                kind: EdgeKind::Owns,
+                count: 1,
+            }],
             exec: Default::default(),
         };
         let md = markdown(&arch, Budget::default());
         assert!(md.starts_with("# core architecture\n"));
         // Crates that build on others come first.
-        let (engine_at, core_at) = (md.find("- `engine`:").unwrap(), md.find("- `core`: Core types.").unwrap());
+        let (engine_at, core_at) = (
+            md.find("- `engine`:").unwrap(),
+            md.find("- `core`: Core types.").unwrap(),
+        );
         assert!(engine_at < core_at);
         assert!(md.contains("Uses `core`."));
         assert!(md.contains("- `Device` in `core` (`core/src/lib.rs:10`): The Device."));
@@ -369,7 +455,10 @@ fn spines(arch: &Arch, w: &mut String) {
         } else {
             writeln!(w, "### `{}`, in {context}\n", spine.title).unwrap();
         }
-        let mut depth = (1..=SPINE_DEPTH).rev().find(|d| count_steps(steps, *d) <= SPINE_LINES).unwrap_or(1);
+        let mut depth = (1..=SPINE_DEPTH)
+            .rev()
+            .find(|d| count_steps(steps, *d) <= SPINE_LINES)
+            .unwrap_or(1);
         // Too little to say anything: a level more, cut short.
         if depth < SPINE_DEPTH && count_steps(steps, depth) < SPINE_LINES / 3 {
             depth += 1;
@@ -388,7 +477,10 @@ fn count_steps(steps: &[Step], depth: usize) -> usize {
     if depth == 0 {
         return 0;
     }
-    steps.iter().map(|s| 1 + count_steps(&s.steps, depth - 1)).sum()
+    steps
+        .iter()
+        .map(|s| 1 + count_steps(&s.steps, depth - 1))
+        .sum()
 }
 
 fn spine_steps(steps: &[Step], depth: usize, max_depth: usize, lines: &mut usize, w: &mut String) {

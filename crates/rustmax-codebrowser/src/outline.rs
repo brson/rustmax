@@ -41,7 +41,9 @@ fn keyword(kind: &str) -> Option<&'static str> {
 /// Build the outline of one document.
 pub fn build(document: &Document, symbols: &[Symbol]) -> Vec<Item> {
     let entries = document.occurrences.iter().filter_map(|occ| {
-        let Target::Global(id) = occ.target else { return None };
+        let Target::Global(id) = occ.target else {
+            return None;
+        };
         if !occ.is_def {
             return None;
         }
@@ -74,7 +76,9 @@ fn nest<'a>(entries: impl Iterator<Item = (u32, &'static str, &'a [Descriptor])>
     }
 
     for (line, keyword, descriptors) in entries {
-        let Some((own, container)) = descriptors.split_last() else { continue };
+        let Some((own, container)) = descriptors.split_last() else {
+            continue;
+        };
         let parent = match impl_start(container) {
             Some(start) if !stack.iter().any(|(key, _)| *key == container) => {
                 let parent = enter(&mut stack, &container[..start]);
@@ -90,7 +94,12 @@ fn nest<'a>(entries: impl Iterator<Item = (u32, &'static str, &'a [Descriptor])>
             }
             _ => enter(&mut stack, container),
         };
-        let item = Item { keyword, name: own.name.clone(), line, children: Vec::new() };
+        let item = Item {
+            keyword,
+            name: own.name.clone(),
+            line,
+            children: Vec::new(),
+        };
         flat.push((item, parent));
         stack.push((descriptors, flat.len() - 1));
     }
@@ -106,10 +115,16 @@ fn nest<'a>(entries: impl Iterator<Item = (u32, &'static str, &'a [Descriptor])>
     let mut slots: Vec<Option<Item>> = flat.into_iter().map(|(item, _)| Some(item)).collect();
     fn assemble(i: usize, slots: &mut [Option<Item>], children: &[Vec<usize>]) -> Item {
         let mut item = slots[i].take().expect("each item has one parent");
-        item.children = children[i].iter().map(|&c| assemble(c, slots, children)).collect();
+        item.children = children[i]
+            .iter()
+            .map(|&c| assemble(c, slots, children))
+            .collect();
         item
     }
-    roots.into_iter().map(|i| assemble(i, &mut slots, &children)).collect()
+    roots
+        .into_iter()
+        .map(|i| assemble(i, &mut slots, &children))
+        .collect()
 }
 
 /// The position of the `impl` descriptor if `container` is an impl block.
@@ -117,9 +132,12 @@ fn nest<'a>(entries: impl Iterator<Item = (u32, &'static str, &'a [Descriptor])>
 /// rust-analyzer writes an impl as a type named `impl`
 /// followed by the self type and optional trait as type parameters.
 fn impl_start(container: &[Descriptor]) -> Option<usize> {
-    let start = container.iter().rposition(|d| d.suffix == Suffix::Type && d.name == "impl")?;
+    let start = container
+        .iter()
+        .rposition(|d| d.suffix == Suffix::Type && d.name == "impl")?;
     let params = &container[start + 1..];
-    (!params.is_empty() && params.iter().all(|d| d.suffix == Suffix::TypeParameter)).then_some(start)
+    (!params.is_empty() && params.iter().all(|d| d.suffix == Suffix::TypeParameter))
+        .then_some(start)
 }
 
 /// `Type`, or `Trait for Type`, from an impl's type parameters.
@@ -163,14 +181,25 @@ mod tests {
     use super::*;
     use crate::symbol::ScipSymbol;
 
-    fn entry(line: u32, keyword: &'static str, symbol: &str) -> (u32, &'static str, Vec<Descriptor>) {
-        let symbol = ScipSymbol::parse(&format!("rust-analyzer cargo demo 0.1.0 {symbol}")).unwrap();
+    fn entry(
+        line: u32,
+        keyword: &'static str,
+        symbol: &str,
+    ) -> (u32, &'static str, Vec<Descriptor>) {
+        let symbol =
+            ScipSymbol::parse(&format!("rust-analyzer cargo demo 0.1.0 {symbol}")).unwrap();
         (line, keyword, symbol.descriptors)
     }
 
     fn show(items: &[Item], depth: usize, out: &mut Vec<String>) {
         for item in items {
-            out.push(format!("{}{} {} {}", "  ".repeat(depth), item.line, item.keyword, item.name));
+            out.push(format!(
+                "{}{} {} {}",
+                "  ".repeat(depth),
+                item.line,
+                item.keyword,
+                item.name
+            ));
             show(&item.children, depth + 1, out);
         }
     }
@@ -222,10 +251,17 @@ mod tests {
             keyword: "impl",
             name: "Wrap<T>".to_string(),
             line: 2,
-            children: vec![Item { keyword: "fn", name: "new".to_string(), line: 3, children: Vec::new() }],
+            children: vec![Item {
+                keyword: "fn",
+                name: "new".to_string(),
+                line: 3,
+                children: Vec::new(),
+            }],
         }];
         let html = render_html(&items);
-        assert!(html.contains("<summary><a href=\"#L3\"><span class=\"rb-kw\">impl</span> Wrap&lt;T&gt;</a></summary>"));
+        assert!(html.contains(
+            "<summary><a href=\"#L3\"><span class=\"rb-kw\">impl</span> Wrap&lt;T&gt;</a></summary>"
+        ));
         assert!(html.contains("<li><a href=\"#L4\"><span class=\"rb-kw\">fn</span> new</a></li>"));
     }
 }

@@ -18,7 +18,11 @@ impl Owners {
         let mut dirs: Vec<(String, String)> = packages
             .into_iter()
             .map(|(dir, name)| {
-                let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+                let prefix = if dir.is_empty() {
+                    String::new()
+                } else {
+                    format!("{dir}/")
+                };
                 (prefix, name.to_string())
             })
             .collect();
@@ -28,7 +32,10 @@ impl Owners {
 
     /// The package owning `path`, if any.
     pub fn owner(&self, path: &str) -> Option<&str> {
-        self.dirs.iter().find(|(prefix, _)| path.starts_with(prefix.as_str())).map(|(_, name)| name.as_str())
+        self.dirs
+            .iter()
+            .find(|(prefix, _)| path.starts_with(prefix.as_str()))
+            .map(|(_, name)| name.as_str())
     }
 }
 
@@ -77,16 +84,19 @@ pub fn dependency_usage(index: &Index, owners: &Owners, members: &BTreeSet<&str>
     let mut by_package: BTreeMap<String, Acc> = BTreeMap::new();
     for (id, symbol) in index.symbols.iter().enumerate() {
         let Some(scip) = &symbol.scip else { continue };
-        if symbol.def.is_some() || symbol.refs.is_empty() || members.contains(scip.package.as_str()) {
+        if symbol.def.is_some() || symbol.refs.is_empty() || members.contains(scip.package.as_str())
+        {
             continue;
         }
-        let acc = by_package.entry(scip.package.clone()).or_insert_with(|| Acc {
-            version: scip.version.clone(),
-            refs: 0,
-            files: BTreeSet::new(),
-            users: HashMap::new(),
-            symbols: Vec::new(),
-        });
+        let acc = by_package
+            .entry(scip.package.clone())
+            .or_insert_with(|| Acc {
+                version: scip.version.clone(),
+                refs: 0,
+                files: BTreeSet::new(),
+                users: HashMap::new(),
+                symbols: Vec::new(),
+            });
         acc.refs += symbol.refs.len();
         for r in &symbol.refs {
             acc.files.insert(r.path.clone());
@@ -103,11 +113,19 @@ pub fn dependency_usage(index: &Index, owners: &Owners, members: &BTreeSet<&str>
     let mut out: Vec<DepUsage> = by_package
         .into_iter()
         .map(|(package, mut acc)| {
-            acc.symbols.sort_by(|a, b| b.refs.cmp(&a.refs).then_with(|| a.path.cmp(&b.path)));
-            let mut users: Vec<UserCount> =
-                acc.users.into_iter().map(|(package, refs)| UserCount { package, refs }).collect();
+            acc.symbols
+                .sort_by(|a, b| b.refs.cmp(&a.refs).then_with(|| a.path.cmp(&b.path)));
+            let mut users: Vec<UserCount> = acc
+                .users
+                .into_iter()
+                .map(|(package, refs)| UserCount { package, refs })
+                .collect();
             users.sort_by(|a, b| b.refs.cmp(&a.refs).then_with(|| a.package.cmp(&b.package)));
-            let crate_root = ScipSymbol { package: package.clone(), version: acc.version.clone(), descriptors: Vec::new() };
+            let crate_root = ScipSymbol {
+                package: package.clone(),
+                version: acc.version.clone(),
+                descriptors: Vec::new(),
+            };
             DepUsage {
                 docs_url: crate_root.docs_url(),
                 version: (!acc.version.contains('/')).then_some(acc.version),
@@ -137,7 +155,9 @@ pub struct DefCounts {
 pub fn def_counts(index: &Index) -> HashMap<&str, DefCounts> {
     let mut out: HashMap<&str, DefCounts> = HashMap::new();
     for symbol in &index.symbols {
-        let (Some(def), Some(kind)) = (&symbol.def, &symbol.kind) else { continue };
+        let (Some(def), Some(kind)) = (&symbol.def, &symbol.kind) else {
+            continue;
+        };
         let counts = out.entry(def.path.as_str()).or_default();
         match kind.as_str() {
             "Struct" | "Enum" | "Union" | "TypeAlias" => counts.types += 1,

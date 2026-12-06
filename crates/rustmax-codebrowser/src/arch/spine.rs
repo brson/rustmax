@@ -406,7 +406,8 @@ fn page(arch: &Arch, links: &Links) -> String {
             canvas: &canvas,
             footer,
             hint: "",
-            items: &json!([]), home: links.home.as_deref(),
+            items: &json!([]),
+            home: links.home.as_deref(),
         },
     )
 }

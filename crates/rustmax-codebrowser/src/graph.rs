@@ -41,8 +41,14 @@ pub fn layout(nodes: &[Node], edges: &[Edge]) -> Layout {
         .map(|node| node.name.chars().count() as f64 * CHAR_WIDTH + 2.0 * NODE_PADDING)
         .collect();
     let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
-    let edges: Vec<LayerEdge> =
-        edges.iter().map(|e| LayerEdge { from: e.from, to: e.to, layered: !e.dev }).collect();
+    let edges: Vec<LayerEdge> = edges
+        .iter()
+        .map(|e| LayerEdge {
+            from: e.from,
+            to: e.to,
+            layered: !e.dev,
+        })
+        .collect();
     layered(&widths, &names, &edges, NODE_HEIGHT, V_GAP, None)
 }
 
@@ -164,7 +170,14 @@ pub fn layered(
     finish(&rows, &x, widths, total_width, node_height, v_gap)
 }
 
-fn finish(rows: &[Vec<usize>], x: &[f64], widths: &[f64], total_width: f64, node_height: f64, v_gap: f64) -> Layout {
+fn finish(
+    rows: &[Vec<usize>],
+    x: &[f64],
+    widths: &[f64],
+    total_width: f64,
+    node_height: f64,
+    v_gap: f64,
+) -> Layout {
     let n = widths.len();
     let mut boxes = vec![(0.0, 0.0, 0.0); n];
     for (r, row) in rows.iter().enumerate() {
@@ -197,7 +210,11 @@ pub fn render_svg(nodes: &[Node], edges: &[Edge]) -> String {
         let (tx, ty, tw) = layout.boxes[e.to];
         let (x1, x2) = (fx + fw / 2.0, tx + tw / 2.0);
         // Leave from the side facing the target.
-        let (y1, y2) = if ty > fy { (fy + NODE_HEIGHT, ty) } else { (fy, ty + NODE_HEIGHT) };
+        let (y1, y2) = if ty > fy {
+            (fy + NODE_HEIGHT, ty)
+        } else {
+            (fy, ty + NODE_HEIGHT)
+        };
         let bend = (y2 - y1) / 2.0;
         let class = if e.dev { "rb-edge rb-dev" } else { "rb-edge" };
         let _ = write!(
@@ -226,19 +243,45 @@ mod tests {
     use super::*;
 
     fn nodes(names: &[&str]) -> Vec<Node> {
-        names.iter().map(|n| Node { name: n.to_string(), href: format!("{n}/") }).collect()
+        names
+            .iter()
+            .map(|n| Node {
+                name: n.to_string(),
+                href: format!("{n}/"),
+            })
+            .collect()
     }
 
     #[test]
     fn dependents_sit_above_dependencies() {
         let nodes = nodes(&["app", "lib", "core", "tests"]);
         let edges = [
-            Edge { from: 0, to: 1, dev: false },
-            Edge { from: 1, to: 2, dev: false },
-            Edge { from: 0, to: 2, dev: false },
+            Edge {
+                from: 0,
+                to: 1,
+                dev: false,
+            },
+            Edge {
+                from: 1,
+                to: 2,
+                dev: false,
+            },
+            Edge {
+                from: 0,
+                to: 2,
+                dev: false,
+            },
             // A dev edge pointing back up must not change the layering.
-            Edge { from: 2, to: 3, dev: true },
-            Edge { from: 3, to: 0, dev: false },
+            Edge {
+                from: 2,
+                to: 3,
+                dev: true,
+            },
+            Edge {
+                from: 3,
+                to: 0,
+                dev: false,
+            },
         ];
         let layout = layout(&nodes, &edges);
         let y = |i: usize| layout.boxes[i].1;
@@ -251,9 +294,21 @@ mod tests {
     fn boxes_in_a_row_do_not_overlap() {
         let nodes = nodes(&["a", "bbbbbbbb", "cc", "top"]);
         let edges = [
-            Edge { from: 3, to: 0, dev: false },
-            Edge { from: 3, to: 1, dev: false },
-            Edge { from: 3, to: 2, dev: false },
+            Edge {
+                from: 3,
+                to: 0,
+                dev: false,
+            },
+            Edge {
+                from: 3,
+                to: 1,
+                dev: false,
+            },
+            Edge {
+                from: 3,
+                to: 2,
+                dev: false,
+            },
         ];
         let layout = layout(&nodes, &edges);
         let mut row: Vec<(f64, f64, f64)> = layout.boxes[..3].to_vec();

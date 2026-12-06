@@ -117,13 +117,15 @@ impl Package {
     ///
     /// The root package of a workspace has the empty path.
     pub fn rel_dir(&self, workspace_root: &Path) -> AnyResult<String> {
-        let dir = self
-            .manifest_path
-            .parent()
-            .ok_or_else(|| anyhow!("manifest path has no parent: {}", self.manifest_path.display()))?;
-        let rel = dir.strip_prefix(workspace_root).with_context(|| {
-            format!("package {} is outside the workspace root", self.name)
+        let dir = self.manifest_path.parent().ok_or_else(|| {
+            anyhow!(
+                "manifest path has no parent: {}",
+                self.manifest_path.display()
+            )
         })?;
+        let rel = dir
+            .strip_prefix(workspace_root)
+            .with_context(|| format!("package {} is outside the workspace root", self.name))?;
         Ok(path_to_slash(rel))
     }
 }

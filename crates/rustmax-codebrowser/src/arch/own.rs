@@ -70,7 +70,11 @@ impl Tree<'_> {
         let node = &self.arch.nodes[id as usize];
         let class = format!("tn r-{}", node.role.name());
         if id != root && self.roots.contains(&id) {
-            return format!(r##"<a class="{class}" href="#{}">{}</a>"##, anchor(id), escape(&node.name));
+            return format!(
+                r##"<a class="{class}" href="#{}">{}</a>"##,
+                anchor(id),
+                escape(&node.name)
+            );
         }
         match self.source_base {
             Some(base) => format!(
@@ -112,7 +116,11 @@ impl Tree<'_> {
                 (None, true) => r#" <span class="badge">shared</span>"#,
                 (None, false) => "",
             };
-            let head = format!(r#"<code>{}: {}</code>{badge}"#, escape(&field.name), escape(&field.ty));
+            let head = format!(
+                r#"<code>{}: {}</code>{badge}"#,
+                escape(&field.name),
+                escape(&field.ty)
+            );
             let leaf = end.is_some();
             if let [one] = targets[..] {
                 self.branch(one, root, depth, &head, leaf);
@@ -125,8 +133,17 @@ impl Tree<'_> {
             }
         }
         if !plain.is_empty() {
-            let more = if plain.len() == 1 { "1 plain field".to_string() } else { format!("{} plain fields", plain.len()) };
-            write!(self.out, r#"<li class="plain">{more}: {}</li>"#, escape(&plain.join(", "))).unwrap();
+            let more = if plain.len() == 1 {
+                "1 plain field".to_string()
+            } else {
+                format!("{} plain fields", plain.len())
+            };
+            write!(
+                self.out,
+                r#"<li class="plain">{more}: {}</li>"#,
+                escape(&plain.join(", "))
+            )
+            .unwrap();
         }
     }
 
@@ -136,9 +153,17 @@ impl Tree<'_> {
     fn branch(&mut self, id: NodeId, root: NodeId, depth: usize, head: &str, leaf: bool) {
         let arch = self.arch;
         let node = &arch.nodes[id as usize];
-        let arrow = if head.is_empty() { String::new() } else { format!("{head} ") };
+        let arrow = if head.is_empty() {
+            String::new()
+        } else {
+            format!("{head} ")
+        };
         let label = format!("{arrow}{}{}", self.name(id, root), self.meta(id));
-        let expandable = node.role != Role::Trait && node.holds.iter().any(|f| !shown_targets(arch, f).is_empty());
+        let expandable = node.role != Role::Trait
+            && node
+                .holds
+                .iter()
+                .any(|f| !shown_targets(arch, f).is_empty());
         let note = if !expandable || leaf {
             ""
         } else if id != root && self.roots.contains(&id) {
@@ -150,7 +175,11 @@ impl Tree<'_> {
         } else {
             self.expanded.insert(id);
             let open = if depth + 1 < OPEN_DEPTH { " open" } else { "" };
-            write!(self.out, "<li><details{open}><summary>{label}</summary><ul>").unwrap();
+            write!(
+                self.out,
+                "<li><details{open}><summary>{label}</summary><ul>"
+            )
+            .unwrap();
             self.fields(id, root, depth + 1);
             self.out.push_str("</ul></details></li>");
             return;
@@ -162,8 +191,13 @@ impl Tree<'_> {
 fn page(arch: &Arch, links: &Links) -> String {
     let source_base = links.source.as_deref();
     let roots = roots(arch);
-    let mut tree =
-        Tree { arch, roots: roots.iter().copied().collect(), source_base, expanded: HashSet::new(), out: String::new() };
+    let mut tree = Tree {
+        arch,
+        roots: roots.iter().copied().collect(),
+        source_base,
+        expanded: HashSet::new(),
+        out: String::new(),
+    };
     let mut index = String::new();
     for id in &roots {
         let node = &arch.nodes[*id as usize];
@@ -206,6 +240,14 @@ fn page(arch: &Arch, links: &Links) -> String {
   </div>"#;
     view::shell(
         arch,
-        Page { kind: PageKind::Ownership, controls: "", canvas: &canvas, footer, hint: "", items: &json!([]) , home: links.home.as_deref()},
+        Page {
+            kind: PageKind::Ownership,
+            controls: "",
+            canvas: &canvas,
+            footer,
+            hint: "",
+            items: &json!([]),
+            home: links.home.as_deref(),
+        },
     )
 }

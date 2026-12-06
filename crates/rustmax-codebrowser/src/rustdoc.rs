@@ -32,11 +32,17 @@ pub fn add_relations(metadata: &Metadata, index: &mut Index) -> AnyResult<usize>
 /// Each crate's JSON is read right after it is generated:
 /// targets with the same crate name, like a binary and a library in different packages,
 /// write the same file.
-pub fn for_each_crate(metadata: &Metadata, mut f: impl FnMut(&Crate, bool) -> AnyResult<()>) -> AnyResult<()> {
+pub fn for_each_crate(
+    metadata: &Metadata,
+    mut f: impl FnMut(&Crate, bool) -> AnyResult<()>,
+) -> AnyResult<()> {
     let target_dir = metadata.target_directory.join("rmxbrowse-rustdoc");
     for package in metadata.members() {
         for target in &package.targets {
-            let is_lib = target.kind.iter().any(|k| k.ends_with("lib") || k == "proc-macro");
+            let is_lib = target
+                .kind
+                .iter()
+                .any(|k| k.ends_with("lib") || k == "proc-macro");
             let selector: Vec<&str> = if is_lib {
                 vec!["--lib"]
             } else if target.kind.iter().any(|k| k == "bin") {
@@ -46,8 +52,15 @@ pub fn for_each_crate(metadata: &Metadata, mut f: impl FnMut(&Crate, bool) -> An
             };
             // A target needing features the default build lacks does not build without them.
             let defaults = package.features.get("default");
-            if !target.required_features.iter().all(|f| defaults.is_some_and(|d| d.contains(f))) {
-                eprintln!("Skipping {} ({}), which needs features off by default", package.name, target.name);
+            if !target
+                .required_features
+                .iter()
+                .all(|f| defaults.is_some_and(|d| d.contains(f)))
+            {
+                eprintln!(
+                    "Skipping {} ({}), which needs features off by default",
+                    package.name, target.name
+                );
                 continue;
             }
             eprintln!("Running rustdoc on {} ({})...", package.name, target.name);
@@ -59,7 +72,13 @@ pub fn for_each_crate(metadata: &Metadata, mut f: impl FnMut(&Crate, bool) -> An
                 .arg("--target-dir")
                 .arg(&target_dir)
                 .args(&selector)
-                .args(["--", "-Zunstable-options", "--output-format", "json", "--document-private-items"])
+                .args([
+                    "--",
+                    "-Zunstable-options",
+                    "--output-format",
+                    "json",
+                    "--document-private-items",
+                ])
                 .current_dir(&metadata.workspace_root)
                 .output()
                 .context("failed to run `cargo rustdoc`")?;
@@ -71,7 +90,9 @@ pub fn for_each_crate(metadata: &Metadata, mut f: impl FnMut(&Crate, bool) -> An
                     String::from_utf8_lossy(&output.stderr),
                 );
             }
-            let json = target_dir.join("doc").join(format!("{}.json", target.name.replace('-', "_")));
+            let json = target_dir
+                .join("doc")
+                .join(format!("{}.json", target.name.replace('-', "_")));
             f(&rustmax_rustdoc::load_json(&json)?, is_lib)?;
         }
     }
@@ -94,10 +115,15 @@ fn apply(index: &mut Index, edits: Vec<Edit>) -> usize {
         match edit {
             Edit::Impl { ty, at } => index.symbols[ty as usize].impls.push(at),
             Edit::Implementation { tr, at } => index.symbols[tr as usize].implementations.push(at),
-            Edit::Implements { method, trait_method } => {
+            Edit::Implements {
+                method,
+                trait_method,
+            } => {
                 index.symbols[method as usize].implements = Some(trait_method);
                 if let Some(def) = index.symbols[method as usize].def.clone() {
-                    index.symbols[trait_method as usize].implementations.push(def);
+                    index.symbols[trait_method as usize]
+                        .implementations
+                        .push(def);
                 }
             }
         }
@@ -144,7 +170,12 @@ impl<'a> Matcher<'a> {
                 by_path.entry(symbol.display_path()).or_insert(id as SymId);
             }
         }
-        Matcher { index, krate, defs_by_file, by_path }
+        Matcher {
+            index,
+            krate,
+            defs_by_file,
+            by_path,
+        }
     }
 
     /// The workspace file and zero-based line where an item starts.
@@ -154,7 +185,10 @@ impl<'a> Matcher<'a> {
             return None;
         }
         let path = path_to_slash(&span.filename);
-        self.index.documents.contains_key(&path).then(|| Location { path, line: span.begin.0 as u32 - 1 })
+        self.index.documents.contains_key(&path).then(|| Location {
+            path,
+            line: span.begin.0 as u32 - 1,
+        })
     }
 
     /// The workspace symbol with a display path, like `krate::Trait::method`.
@@ -188,11 +222,15 @@ fn relations(index: &Index, krate: &Crate) -> Vec<Edit> {
     let m = Matcher::new(index, krate);
     let mut edits = Vec::new();
     for (impl_id, item) in &krate.index {
-        let ItemEnum::Impl(imp) = &item.inner else { continue };
+        let ItemEnum::Impl(imp) = &item.inner else {
+            continue;
+        };
         if imp.is_synthetic || imp.blanket_impl.is_some() {
             continue;
         }
-        let Some(at) = m.location(impl_id) else { continue };
+        let Some(at) = m.location(impl_id) else {
+            continue;
+        };
 
         if let Type::ResolvedPath(path) = &imp.for_
             && let Some(ty) = m.symbol(&path.id)
@@ -200,17 +238,30 @@ fn relations(index: &Index, krate: &Crate) -> Vec<Edit> {
             edits.push(Edit::Impl { ty, at: at.clone() });
         }
 
-        let Some(trait_path) = &imp.trait_ else { continue };
-        let Some(tr) = m.symbol(&trait_path.id) else { continue };
+        let Some(trait_path) = &imp.trait_ else {
+            continue;
+        };
+        let Some(tr) = m.symbol(&trait_path.id) else {
+            continue;
+        };
         edits.push(Edit::Implementation { tr, at });
 
         let trait_display = index.symbols[tr as usize].display_path();
         for member_id in &imp.items {
-            let Some(member) = krate.index.get(member_id) else { continue };
-            let (ItemEnum::Function(_), Some(name)) = (&member.inner, &member.name) else { continue };
-            let Some(method) = m.symbol(member_id) else { continue };
+            let Some(member) = krate.index.get(member_id) else {
+                continue;
+            };
+            let (ItemEnum::Function(_), Some(name)) = (&member.inner, &member.name) else {
+                continue;
+            };
+            let Some(method) = m.symbol(member_id) else {
+                continue;
+            };
             if let Some(trait_method) = m.by_path.get(&format!("{trait_display}::{name}")) {
-                edits.push(Edit::Implements { method, trait_method: *trait_method });
+                edits.push(Edit::Implements {
+                    method,
+                    trait_method: *trait_method,
+                });
             }
         }
     }
@@ -221,10 +272,13 @@ fn relations(index: &Index, krate: &Crate) -> Vec<Edit> {
 mod tests {
     use super::*;
     use rustmax_rustdoc::rustdoc_types::{
-        Abi, Function, FunctionHeader, FunctionSignature, Generics, Impl, Item, ItemKind, ItemSummary, Path as RdPath,
-        Span, Struct, StructKind, Target as RdTarget, Trait, Visibility,
+        Abi, Function, FunctionHeader, FunctionSignature, Generics, Impl, Item, ItemKind,
+        ItemSummary, Path as RdPath, Span, Struct, StructKind, Target as RdTarget, Trait,
+        Visibility,
     };
-    use scip::types::{Document as ScipDocument, Index as ScipIndex, Occurrence as ScipOccurrence, SymbolRole};
+    use scip::types::{
+        Document as ScipDocument, Index as ScipIndex, Occurrence as ScipOccurrence, SymbolRole,
+    };
 
     // src/lib.rs, zero-based lines:
     //
@@ -276,7 +330,11 @@ mod tests {
             id: Id(id),
             crate_id: 0,
             name: name.map(str::to_string),
-            span: Some(Span { filename: "src/lib.rs".into(), begin: (lines.0, 1), end: (lines.1, 1) }),
+            span: Some(Span {
+                filename: "src/lib.rs".into(),
+                begin: (lines.0, 1),
+                end: (lines.1, 1),
+            }),
             visibility: Visibility::Public,
             docs: None,
             links: Default::default(),
@@ -288,14 +346,26 @@ mod tests {
     }
 
     fn generics() -> Generics {
-        Generics { params: Vec::new(), where_predicates: Vec::new() }
+        Generics {
+            params: Vec::new(),
+            where_predicates: Vec::new(),
+        }
     }
 
     fn method() -> ItemEnum {
         ItemEnum::Function(Function {
-            sig: FunctionSignature { inputs: Vec::new(), output: None, is_c_variadic: false },
+            sig: FunctionSignature {
+                inputs: Vec::new(),
+                output: None,
+                is_c_variadic: false,
+            },
             generics: generics(),
-            header: FunctionHeader { is_const: false, is_unsafe: false, is_async: false, abi: Abi::Rust },
+            header: FunctionHeader {
+                is_const: false,
+                is_unsafe: false,
+                is_async: false,
+                abi: Abi::Rust,
+            },
             has_body: true,
         })
     }
@@ -305,8 +375,16 @@ mod tests {
             is_unsafe: false,
             generics: generics(),
             provided_trait_methods: Vec::new(),
-            trait_: Some(RdPath { path: String::new(), id: Id(trait_id), args: None }),
-            for_: Type::ResolvedPath(RdPath { path: "S".to_string(), id: Id(3), args: None }),
+            trait_: Some(RdPath {
+                path: String::new(),
+                id: Id(trait_id),
+                args: None,
+            }),
+            for_: Type::ResolvedPath(RdPath {
+                path: "S".to_string(),
+                id: Id(3),
+                args: None,
+            }),
             items,
             is_negative: false,
             is_synthetic: false,
@@ -316,26 +394,43 @@ mod tests {
 
     fn krate() -> Crate {
         let index = [
-            item(1, Some("T"), (1, 3), ItemEnum::Trait(Trait {
-                is_auto: false,
-                is_unsafe: false,
-                is_dyn_compatible: true,
-                items: vec![Id(2)],
-                generics: generics(),
-                bounds: Vec::new(),
-                implementations: vec![Id(4)],
-            })),
+            item(
+                1,
+                Some("T"),
+                (1, 3),
+                ItemEnum::Trait(Trait {
+                    is_auto: false,
+                    is_unsafe: false,
+                    is_dyn_compatible: true,
+                    items: vec![Id(2)],
+                    generics: generics(),
+                    bounds: Vec::new(),
+                    implementations: vec![Id(4)],
+                }),
+            ),
             item(2, Some("m"), (2, 2), method()),
-            item(3, Some("S"), (4, 4), ItemEnum::Struct(Struct {
-                kind: StructKind::Unit,
-                generics: generics(),
-                impls: vec![Id(4), Id(6)],
-            })),
+            item(
+                3,
+                Some("S"),
+                (4, 4),
+                ItemEnum::Struct(Struct {
+                    kind: StructKind::Unit,
+                    generics: generics(),
+                    impls: vec![Id(4), Id(6)],
+                }),
+            ),
             item(4, None, (5, 7), impl_of(1, vec![Id(5)])),
             item(5, Some("m"), (6, 6), method()),
             item(6, None, (8, 8), impl_of(7, Vec::new())),
         ];
-        let paths = [(Id(7), ItemSummary { crate_id: 1, path: vec!["b".to_string(), "U".to_string()], kind: ItemKind::Trait })];
+        let paths = [(
+            Id(7),
+            ItemSummary {
+                crate_id: 1,
+                path: vec!["b".to_string(), "U".to_string()],
+                kind: ItemKind::Trait,
+            },
+        )];
         Crate {
             root: Id(0),
             crate_version: None,
@@ -343,7 +438,10 @@ mod tests {
             index: index.into_iter().collect(),
             paths: paths.into_iter().collect(),
             external_crates: Default::default(),
-            target: RdTarget { triple: String::new(), target_features: Vec::new() },
+            target: RdTarget {
+                triple: String::new(),
+                target_features: Vec::new(),
+            },
             format_version: 0,
         }
     }
@@ -352,22 +450,47 @@ mod tests {
     fn matches_items_by_span_and_path() {
         let mut index = scip_index();
         let id = |index: &Index, s: &str| -> SymId {
-            index.symbols.iter().position(|sym| sym.scip == crate::symbol::ScipSymbol::parse(s)).unwrap() as SymId
+            index
+                .symbols
+                .iter()
+                .position(|sym| sym.scip == crate::symbol::ScipSymbol::parse(s))
+                .unwrap() as SymId
         };
         let edits = relations(&index, &krate());
-        let at = |line| Location { path: "src/lib.rs".to_string(), line };
+        let at = |line| Location {
+            path: "src/lib.rs".to_string(),
+            line,
+        };
 
-        assert!(edits.contains(&Edit::Impl { ty: id(&index, S), at: at(4) }));
-        assert!(edits.contains(&Edit::Impl { ty: id(&index, S), at: at(7) }));
-        assert!(edits.contains(&Edit::Implementation { tr: id(&index, T), at: at(4) }));
-        assert!(edits.contains(&Edit::Implementation { tr: id(&index, U), at: at(7) }));
-        assert!(edits.contains(&Edit::Implements { method: id(&index, IMPL_M), trait_method: id(&index, T_M) }));
+        assert!(edits.contains(&Edit::Impl {
+            ty: id(&index, S),
+            at: at(4)
+        }));
+        assert!(edits.contains(&Edit::Impl {
+            ty: id(&index, S),
+            at: at(7)
+        }));
+        assert!(edits.contains(&Edit::Implementation {
+            tr: id(&index, T),
+            at: at(4)
+        }));
+        assert!(edits.contains(&Edit::Implementation {
+            tr: id(&index, U),
+            at: at(7)
+        }));
+        assert!(edits.contains(&Edit::Implements {
+            method: id(&index, IMPL_M),
+            trait_method: id(&index, T_M)
+        }));
         assert_eq!(edits.len(), 5);
 
         apply(&mut index, edits);
         let t_m = &index.symbols[id(&index, T_M) as usize];
         assert_eq!(t_m.implementations, [at(5)]);
         assert_eq!(index.symbols[id(&index, S) as usize].impls, [at(4), at(7)]);
-        assert_eq!(index.symbols[id(&index, IMPL_M) as usize].implements, Some(id(&index, T_M)));
+        assert_eq!(
+            index.symbols[id(&index, IMPL_M) as usize].implements,
+            Some(id(&index, T_M))
+        );
     }
 }
