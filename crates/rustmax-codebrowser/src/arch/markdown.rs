@@ -395,10 +395,12 @@ mod tests {
                 CrateInfo {
                     name: "core".to_string(),
                     summary: Some("Core types.".to_string()),
+                    lib: true,
                 },
                 CrateInfo {
                     name: "engine".to_string(),
                     summary: None,
+                    lib: true,
                 },
             ],
             crate_deps: vec![CrateDep {

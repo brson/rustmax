@@ -476,6 +476,7 @@ mod tests {
                 .map(|n| CrateInfo {
                     name: n.to_string(),
                     summary: None,
+                    lib: true,
                 })
                 .collect(),
             crate_deps: deps

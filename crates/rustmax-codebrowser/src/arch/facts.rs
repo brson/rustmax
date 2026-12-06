@@ -41,8 +41,8 @@ pub struct Builder<'a> {
     spans: HashMap<String, Vec<(u32, u32, SymId)>>,
     /// Structural relations between symbols. Recorded as a set: crates can repeat items.
     relations: HashSet<(SymId, SymId, EdgeKind)>,
-    /// Crate summaries, and whether each came from a lib target.
-    crates: BTreeMap<String, (Option<String>, bool)>,
+    /// What the JSON says about each package, by name.
+    crates: BTreeMap<String, CrateFacts>,
     /// Types implementing `Copy`.
     copy_types: HashSet<SymId>,
     /// Traits with `Copy` as a supertrait, like numeric abstractions.
@@ -78,7 +78,7 @@ impl<'a> Builder<'a> {
         let crates = members
             .iter()
             .filter(|p| !overrides.hide.crates.contains(&p.name))
-            .map(|p| (p.name.clone(), (None, false)))
+            .map(|p| (p.name.clone(), CrateFacts::default()))
             .collect();
         Ok(Builder {
             index,
@@ -268,7 +268,11 @@ impl<'a> Builder<'a> {
         let crates = self
             .crates
             .into_iter()
-            .map(|(name, (summary, _))| CrateInfo { name, summary })
+            .map(|(name, c)| CrateInfo {
+                name,
+                summary: c.summary,
+                lib: c.lib,
+            })
             .collect();
         let crate_deps = crate_deps
             .into_iter()
@@ -335,6 +339,16 @@ pub(super) fn paint_lines(spans: &[(u32, u32, SymId)]) -> Vec<Option<SymId>> {
     lines
 }
 
+/// What the rustdoc JSON says about a package.
+#[derive(Default)]
+struct CrateFacts {
+    summary: Option<String>,
+    /// Whether the summary came from the lib, which takes precedence over a bin's.
+    summary_from_lib: bool,
+    /// Whether it has a lib target.
+    lib: bool,
+}
+
 struct Extractor<'b, 'a, 'm> {
     b: &'b mut Builder<'a>,
     m: &'m Matcher<'m>,
@@ -348,13 +362,16 @@ impl Extractor<'_, '_, '_> {
         if let Some(root) = krate.index.get(&krate.root)
             && let Some(loc) = self.m.location(&krate.root)
             && let Some(package) = self.b.owners.owner(&loc.path)
-            && let Some((summary, from_lib)) = self.b.crates.get_mut(package)
-            // A package's lib describes it, or failing that the bin named after it.
-            && !*from_lib
-            && (self.is_lib || root.name.as_deref() == Some(&package.replace('-', "_")))
+            && let Some(facts) = self.b.crates.get_mut(package)
         {
-            *summary = root.docs.as_deref().and_then(first_sentence);
-            *from_lib = self.is_lib;
+            facts.lib |= self.is_lib;
+            // A package's lib describes it, or failing that the bin named after it.
+            if !facts.summary_from_lib
+                && (self.is_lib || root.name.as_deref() == Some(&package.replace('-', "_")))
+            {
+                facts.summary = root.docs.as_deref().and_then(first_sentence);
+                facts.summary_from_lib = self.is_lib;
+            }
         }
 
         // Members first, so free functions can be told from methods.

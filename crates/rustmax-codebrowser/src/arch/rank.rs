@@ -38,11 +38,15 @@ pub fn rank(arch: &mut Arch) {
     let mut impl_files = vec![BTreeSet::new(); n];
     let mut impl_crates = vec![BTreeSet::new(); n];
     let mut metrics = vec![Metrics::default(); n];
+    let libs = arch.lib_crates();
 
     for e in &arch.edges {
         let (from, to) = (&arch.nodes[e.from as usize], &arch.nodes[e.to as usize]);
         let t = e.to as usize;
-        if from.krate != to.krate {
+        // Other crates cannot refer to a binary's items. An edge from one is an impl the binary
+        // writes for another crate's type, which the graph credits to the type.
+        let across = from.krate != to.krate && libs.contains(to.krate.as_str());
+        if across {
             user_crates[t].insert(from.krate.as_str());
         }
         if from.file != to.file {
@@ -55,11 +59,11 @@ pub fn rank(arch: &mut Arch) {
             EdgeKind::Implements => {
                 metrics[t].impls += 1;
                 impl_files[t].insert(from.file.as_str());
-                impl_crates[t].insert(from.krate.as_str());
+                if across || from.krate == to.krate {
+                    impl_crates[t].insert(from.krate.as_str());
+                }
             }
-            EdgeKind::Signature | EdgeKind::Owns | EdgeKind::Shares | EdgeKind::Bound
-                if from.krate != to.krate =>
-            {
+            EdgeKind::Signature | EdgeKind::Owns | EdgeKind::Shares | EdgeKind::Bound if across => {
                 vocab_crates[t].insert(from.krate.as_str());
             }
             EdgeKind::Adapts => {
@@ -265,7 +269,7 @@ fn pagerank(arch: &Arch) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arch::{Edge, Node};
+    use crate::arch::{CrateInfo, Edge, Node};
 
     fn node(name: &str, kind: NodeKind, krate: &str) -> Node {
         Node {
@@ -289,6 +293,17 @@ mod tests {
         }
     }
 
+    fn crates(names: &[&str], lib: bool) -> Vec<CrateInfo> {
+        names
+            .iter()
+            .map(|n| CrateInfo {
+                name: n.to_string(),
+                summary: None,
+                lib,
+            })
+            .collect()
+    }
+
     fn edge(from: u32, to: u32, kind: EdgeKind) -> Edge {
         Edge {
             from,
@@ -304,7 +319,7 @@ mod tests {
         // `helper` is used only from its own crate.
         let mut arch = Arch {
             target_directory: Default::default(),
-            crates: Vec::new(),
+            crates: crates(&["core", "synths", "effects", "engine", "dsp"], true),
             crate_deps: Vec::new(),
             nodes: vec![
                 node("helper", NodeKind::Function, "core"),
@@ -343,5 +358,44 @@ mod tests {
                 assert_eq!(arch.nodes[e.to as usize].name, "Device");
             }
         }
+    }
+
+    #[test]
+    fn binaries_get_no_credit_from_other_crates() {
+        // A binary's trait, implemented there for two library types: the graph credits the
+        // impls to the types' crates, but only the binary can refer to the trait.
+        let mut arch = Arch {
+            target_directory: Default::default(),
+            crates: crates(&["dsp", "fx"], true)
+                .into_iter()
+                .chain(crates(&["cli"], false))
+                .collect(),
+            crate_deps: Vec::new(),
+            nodes: vec![
+                node("Measured", NodeKind::Trait, "cli"),
+                node("Osc", NodeKind::Struct, "dsp"),
+                node("Delay", NodeKind::Struct, "fx"),
+            ],
+            edges: vec![
+                edge(1, 0, EdgeKind::Implements),
+                edge(2, 0, EdgeKind::Implements),
+            ],
+            exec: Default::default(),
+        };
+        rank(&mut arch);
+        let measured = arch
+            .nodes
+            .iter()
+            .find(|n| n.name == "Measured")
+            .expect("the trait is ranked");
+        assert_eq!(
+            (
+                measured.metrics.impls,
+                measured.metrics.impl_crates,
+                measured.metrics.user_crates
+            ),
+            (2, 0, 0)
+        );
+        assert!(super::super::system::exports(&arch, "cli").is_empty());
     }
 }

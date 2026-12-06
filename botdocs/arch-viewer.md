@@ -134,6 +134,13 @@ the three most important non-values they hold or are held by; without it
 synth4's `ProcessNode`, used only inside its crate, ranked 8th instead of
 first. Ties break by path, then line, so output is deterministic.
 
+**Binaries:** other crates cannot refer to items of a crate with no lib
+target, so its items get no credit from other crates (an edge from one is an
+impl the binary writes for another crate's type, which the graph credits to
+the type), and the system map lists no exports for it. Before this, a
+private trait synth4's `dsp-report` implements for `synth4-dsp`'s
+oscillators ranked as a key trait and an export of `synth4-cli`.
+
 **Crate dependencies** come from SCIP references inside documented items,
 credited to the crate of the file they are in. (Crediting an impl's code to
 its self type made `synth4-dsp` look like it depended on the CLI that held

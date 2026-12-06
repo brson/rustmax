@@ -157,6 +157,10 @@ pub(super) fn subsystem_name<'a>(system: &'a System, members: &[usize]) -> &'a s
 
 /// A crate's leading exports: its best-ranked items that other crates use.
 pub(super) fn exports(arch: &Arch, krate: &str) -> Vec<NodeId> {
+    // A binary exports nothing.
+    if !arch.crates.iter().any(|c| c.name == krate && c.lib) {
+        return Vec::new();
+    }
     arch.nodes
         .iter()
         .enumerate()
@@ -411,6 +415,7 @@ mod tests {
         let krate = |name: &str| CrateInfo {
             name: name.to_string(),
             summary: None,
+            lib: true,
         };
         let dep = |from: &str, to: &str| CrateDep {
             from: from.to_string(),

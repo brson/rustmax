@@ -166,6 +166,25 @@ pub struct CrateInfo {
     pub name: String,
     /// The first sentence of the crate's root docs.
     pub summary: Option<String>,
+    /// Whether it has a library target. Other crates can refer to nothing in a crate without one.
+    #[serde(default = "has_lib_by_default")]
+    pub lib: bool,
+}
+
+/// Graphs written before crates recorded their targets treated every crate as a library.
+fn has_lib_by_default() -> bool {
+    true
+}
+
+impl Arch {
+    /// The crates with library targets, whose items other crates can use.
+    pub(super) fn lib_crates(&self) -> HashSet<&str> {
+        self.crates
+            .iter()
+            .filter(|c| c.lib)
+            .map(|c| c.name.as_str())
+            .collect()
+    }
 }
 
 /// Code in crate `from` refers to `items` of crate `to`.
