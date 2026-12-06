@@ -323,14 +323,26 @@ pub fn analyze(config: &Config) -> AnyResult<Arch> {
         }
     };
     let index = Index::load(&scip_path)?;
+    analyze_index(&metadata, &index, |_| {})
+}
+
+/// Analyze a workspace whose SCIP index is loaded, calling `also` with each crate's rustdoc JSON,
+/// so that other uses of the JSON need no pass of their own.
+pub(crate) fn analyze_index(
+    metadata: &Metadata,
+    index: &Index,
+    mut also: impl FnMut(&rustmax_rustdoc::rustdoc_types::Crate),
+) -> AnyResult<Arch> {
+    let root = &metadata.workspace_root;
     rustmax_rustdoc::check_json_toolchain()?;
     let overrides = Overrides::load(root)?;
     if overrides.is_some() {
         eprintln!("Applying {}.", root.join(Overrides::FILE).display());
     }
-    let mut builder = facts::Builder::new(&metadata, &index, overrides.unwrap_or_default())?;
-    crate::rustdoc::for_each_crate(&metadata, |krate, is_lib| {
+    let mut builder = facts::Builder::new(metadata, index, overrides.unwrap_or_default())?;
+    crate::rustdoc::for_each_crate(metadata, |krate, is_lib| {
         builder.add_crate(krate, is_lib);
+        also(krate);
         Ok(())
     })?;
     let mut arch = builder.finish(metadata.target_directory.clone())?;

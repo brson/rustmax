@@ -100,7 +100,7 @@ pub fn for_each_crate(
 }
 
 #[derive(Debug, PartialEq)]
-enum Edit {
+pub(crate) enum Edit {
     /// An impl block for a type.
     Impl { ty: SymId, at: Location },
     /// An impl block of a trait.
@@ -109,7 +109,7 @@ enum Edit {
     Implements { method: SymId, trait_method: SymId },
 }
 
-fn apply(index: &mut Index, edits: Vec<Edit>) -> usize {
+pub(crate) fn apply(index: &mut Index, edits: Vec<Edit>) -> usize {
     let count = edits.len();
     for edit in edits {
         match edit {
@@ -218,7 +218,8 @@ impl<'a> Matcher<'a> {
     }
 }
 
-fn relations(index: &Index, krate: &Crate) -> Vec<Edit> {
+/// The trait and impl relations one crate's JSON gives, to [`apply`] to the index.
+pub(crate) fn relations(index: &Index, krate: &Crate) -> Vec<Edit> {
     let m = Matcher::new(index, krate);
     let mut edits = Vec::new();
     for (impl_id, item) in &krate.index {

@@ -82,9 +82,11 @@ The rest of this file is the original investigation and design.
   trait, in the impl's module, then by the one type of that name in the
   crate. Dev-dependencies and std (without `--std`) have no local docs.
 - `rmxdoc-browse` also writes the architecture pages (`rustmax arch`) into
-  `arch/`, unless given `--no-arch`. It analyzes from the browser's SCIP
-  index (`Prepared::scip_path`) but runs its own rustdoc pass with private
-  items. The three link to each other: arch nodes link to `../src/` and,
+  `arch/`, unless given `--no-arch`. `Config::arch` has `prepare` analyze
+  it from the browser's loaded index and one rustdoc pass with private
+  items (`arch::analyze_index`), which also yields the trait and impl
+  relations, applied after the architecture is built; so the browser gets
+  them without `--rustdoc`. The three link to each other: arch nodes link to `../src/` and,
   through `Prepared::doc_urls` (node path to the symbol's docs URL), to
   `../api/`; arch pages link "docs and source" to the landing page; the
   browser gets `rustmax_codebrowser::ArchLinks` from `arch::node_pages` and

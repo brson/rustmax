@@ -372,6 +372,7 @@ impl BrowseArgs {
             scip: self.scip.clone(),
             rustdoc: self.rustdoc,
             exclude: self.exclude.clone(),
+            arch: false,
         }
     }
 }
@@ -403,7 +404,9 @@ struct CliCmdRmxdocBrowse {
     /// Defaults to `rmxdoc-browse` in the workspace's target directory.
     #[arg(short, long)]
     output: Option<std::path::PathBuf>,
-    /// Leave out the architecture pages, which need another rustdoc pass with private items.
+    /// Leave out the architecture pages, which need a rustdoc pass with private items.
+    ///
+    /// Without it, that pass also gives the source browser trait and impl navigation, as `--rustdoc` does.
     #[arg(long)]
     no_arch: bool,
     #[command(flatten)]
@@ -1044,7 +1047,10 @@ impl CliCmdRmxdocBrowse {
         let src = output.join("src");
 
         // The browser's files are walked first, so the docs know which have pages.
-        let browser = rustmax_codebrowser::prepare(&self.browse.config(".".into(), Some(src.clone())))?;
+        // The architecture is analyzed with the browser, sharing its index and rustdoc pass.
+        let mut config = self.browse.config(".".into(), Some(src.clone()));
+        config.arch = !self.no_arch;
+        let browser = rustmax_codebrowser::prepare(&config)?;
         let json = self.selection.generate_json(&workspace.target_directory)?;
 
         println!("Loading {} rustdoc JSON files...", json.len());
@@ -1064,15 +1070,8 @@ impl CliCmdRmxdocBrowse {
 
         // The architecture, from the browser's SCIP index, linked to the docs and the source,
         // which link back to it.
-        let arch_links = if self.no_arch {
-            None
-        } else {
+        let arch_links = if let Some(arch) = browser.arch() {
             let arch_dir = output.join("arch");
-            let config = rustmax_codebrowser::arch::Config {
-                workspace: ".".into(),
-                scip: Some(browser.scip_path().to_path_buf()),
-            };
-            let arch = rustmax_codebrowser::arch::analyze(&config)?;
             let paths: std::collections::HashSet<&str> = arch.nodes.iter().map(|n| n.path.as_str()).collect();
             // The browser and the architecture are siblings, so the docs are at the same relative URLs.
             let links = rustmax_codebrowser::arch::Links {
@@ -1080,12 +1079,14 @@ impl CliCmdRmxdocBrowse {
                 docs: browser.doc_urls(&docs, &paths),
                 home: Some("../index.html".to_string()),
             };
-            rustmax_codebrowser::arch::write_site_linked(&arch, &arch_dir, default(), &links)?;
+            rustmax_codebrowser::arch::write_site_linked(arch, &arch_dir, default(), &links)?;
             println!("Wrote the architecture of {} nodes to {}.", arch.nodes.len(), arch_dir.display());
             Some(rustmax_codebrowser::ArchLinks {
                 base_url: "../arch/".to_string(),
-                pages: rustmax_codebrowser::arch::node_pages(&arch, default()),
+                pages: rustmax_codebrowser::arch::node_pages(arch, default()),
             })
+        } else {
+            None
         };
         let stats = browser.render(Some(&docs), arch_links.as_ref())?;
         println!(

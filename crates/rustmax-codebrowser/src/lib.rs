@@ -53,6 +53,10 @@ pub struct Config {
     pub scip: Option<PathBuf>,
     /// Add trait and impl relations from rustdoc JSON, which needs the pinned nightly.
     pub rustdoc: bool,
+    /// Also analyze the architecture, from the same index and rustdoc JSON.
+    ///
+    /// The relations come with it, since the JSON is generated anyway.
+    pub arch: bool,
     /// Files to leave out, as `.gitignore`-style globs relative to the workspace root.
     pub exclude: Vec<String>,
 }
@@ -70,10 +74,10 @@ pub fn build(config: &Config) -> AnyResult<(PathBuf, Stats)> {
 /// learn which files it has pages for before either is rendered.
 pub struct Prepared {
     metadata: metadata::Metadata,
-    scip_path: PathBuf,
     index: index::Index,
     files: Vec<files::SourceFile>,
     output: PathBuf,
+    arch: Option<arch::Arch>,
 }
 
 /// Index and walk the workspace.
@@ -98,7 +102,16 @@ pub fn prepare(config: &Config) -> AnyResult<Prepared> {
         }
     };
     let mut index = index::Index::load(&scip_path)?;
-    if config.rustdoc {
+    let mut arch = None;
+    if config.arch {
+        // One rustdoc pass for both: the relations are applied after the architecture is built from the index.
+        let mut edits = Vec::new();
+        arch = Some(arch::analyze_index(&metadata, &index, |krate| {
+            edits.extend(rustdoc::relations(&index, krate))
+        })?);
+        let relations = rustdoc::apply(&mut index, edits);
+        eprintln!("Added {relations} trait and impl relations from rustdoc JSON.");
+    } else if config.rustdoc {
         rustmax_rustdoc::check_json_toolchain()?;
         let relations = rustdoc::add_relations(&metadata, &mut index)?;
         eprintln!("Added {relations} trait and impl relations from rustdoc JSON.");
@@ -108,10 +121,10 @@ pub fn prepare(config: &Config) -> AnyResult<Prepared> {
     let files = files::walk(root, &excludes, &config.exclude)?;
     Ok(Prepared {
         metadata,
-        scip_path,
         index,
         files,
         output,
+        arch,
     })
 }
 
@@ -133,9 +146,9 @@ impl Prepared {
             .collect()
     }
 
-    /// The SCIP index the browser was built from.
-    pub fn scip_path(&self) -> &Path {
-        &self.scip_path
+    /// The architecture, if [`Config::arch`] asked for it.
+    pub fn arch(&self) -> Option<&arch::Arch> {
+        self.arch.as_ref()
     }
 
     /// The URLs of the API docs of workspace symbols with the paths in `paths`,
