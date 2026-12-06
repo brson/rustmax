@@ -10,8 +10,10 @@
 mod exec;
 mod facts;
 mod lanes;
+mod own;
 mod rank;
 mod report;
+mod system;
 mod view;
 
 use crate::index::{self, Index};
@@ -39,6 +41,8 @@ pub struct Arch {
     #[serde(skip)]
     pub target_directory: PathBuf,
     pub crates: Vec<CrateInfo>,
+    /// Uses of one workspace crate's items by code in another.
+    pub crate_deps: Vec<CrateDep>,
     /// Sorted by score, highest first.
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
@@ -50,6 +54,15 @@ pub struct CrateInfo {
     pub name: String,
     /// The first sentence of the crate's root docs.
     pub summary: Option<String>,
+}
+
+/// Code in crate `from` refers to `items` of crate `to`.
+#[derive(Debug, Serialize)]
+pub struct CrateDep {
+    pub from: String,
+    pub to: String,
+    /// Best ranked first.
+    pub items: Vec<NodeId>,
 }
 
 pub type NodeId = u32;
@@ -82,6 +95,20 @@ pub struct Node {
     pub contexts: Vec<u32>,
     /// The context the node belongs to, if one stands out.
     pub context: Option<u32>,
+    /// The fields of a struct, union, or enum, in declaration order.
+    pub holds: Vec<Field>,
+}
+
+/// A field of a type, and the workspace items its type mentions.
+#[derive(Debug, Serialize)]
+pub struct Field {
+    /// The field's name, or for an enum, `Variant.field`. Tuple fields are numbered.
+    pub name: String,
+    /// The type, compactly, like `Vec<Box<dyn AudioDevice>>`.
+    pub ty: String,
+    pub targets: Vec<NodeId>,
+    /// Whether it holds them behind `Arc`, `Rc`, or a lock.
+    pub shared: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -165,7 +192,7 @@ pub fn analyze(config: &Config) -> AnyResult<Arch> {
     Ok(arch)
 }
 
-/// Write the concept map, the execution view, and the graph as JSON to `output`, by default `target/rmxarch`.
+/// Write the system map, concept map, execution view, and ownership trees, and the graph as JSON, to `output`, by default `target/rmxarch`.
 ///
 /// Nodes link to their source in a code browser site
 /// if one has been built in its default place, `target/rmxbrowse`.
@@ -182,6 +209,8 @@ pub fn write_site(arch: &Arch, output: Option<&Path>, budget: Budget) -> AnyResu
     });
     view::write(arch, &output, budget, source_base.as_deref())?;
     lanes::write(arch, &output, source_base.as_deref())?;
+    system::write(arch, &output, source_base.as_deref())?;
+    own::write(arch, &output, source_base.as_deref())?;
     let json = output.join("arch.json");
     std::fs::write(&json, rmx::serde_json::to_string_pretty(arch)?)
         .with_context(|| format!("failed to write {}", json.display()))?;

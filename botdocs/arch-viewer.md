@@ -9,12 +9,12 @@ crosses between threads, in what order things are called).
 The MVP target is `brson/synth4`: 28 crates, roughly 200k lines, written
 mostly by agents, with a hand-written `botdocs/design.md` to check against.
 
-Status: phases 1 (facts and ranking), 2 (concept map) and 3 (execution
-view) are implemented as `rustmax arch [WORKSPACE] [--scip INDEX] [-o DIR]
-[--report [N]]`, in `crates/rustmax-codebrowser/src/arch/`. It writes
-`index.html` (the concept map), `exec.html` (the execution view) and
-`arch.json` (the whole graph) to `target/rmxarch`, and with `--report`
-prints the ranked text report. Later phases are proposals.
+Status: phases 1 to 4 are implemented as `rustmax arch [WORKSPACE] [--scip
+INDEX] [-o DIR] [--report [N]]`, in `crates/rustmax-codebrowser/src/arch/`.
+It writes to `target/rmxarch`: `system.html` (system map), `index.html`
+(concept map), `exec.html` (execution view), `own.html` (ownership trees),
+and `arch.json` (the whole graph). With `--report` it prints the ranked
+text report. Phase 5 is a proposal.
 
 
 ## Implementation notes
@@ -494,3 +494,42 @@ Misses and rough edges:
 - One wire per channel is drawn, between its leading holders.
 - `syn` is now a dependency of the code browser, with `proc-macro2`'s
   `span-locations` feature.
+
+
+## Phase 4: system map and ownership trees
+
+`arch/system.rs` and `arch/own.rs`.
+
+- **Crate dependencies** come from SCIP references inside documented items,
+  credited to the crate of the file they are in. The graph's edges credit
+  an impl block's code to its self type, so a trait impl written in
+  `synth4-cli` for a `synth4-dsp` type made `synth4-dsp` look like it
+  depended on the CLI; the system map does not use those edges.
+- **Subsystems** are connected components of the dependencies, named by
+  the first word most of their crates' names share, else the shortest
+  name. Crates with no dependencies either way share a "standalone" group.
+- Each subsystem is laid out on its own, dependents above dependencies.
+  Dependencies implied through other crates are not drawn (the panel lists
+  them all). Labels name the two best-ranked items used, and show for the
+  selected crate, or all at once with a toggle.
+- **Ownership trees** for the 30 best-ranked components and data that hold
+  a workspace type. Each field shows its type as written (the
+  multiplicity), marked if shared or if it is a queue end, which is a leaf
+  rather than ownership. Fields of values, functions and outside types fold
+  into one line. Traits, types with their own tree, and types already
+  expanded are leaves.
+
+On synth4 the system map separates synth4 (24 crates), mediadb (2), and
+standalone `synth4` and `synth4-integration-tests` (no code references, as
+a facade crate and a tests-only crate). Layers run from the apps
+(`synth4-cli`, `synth4-sim`) through backend, presets and CLAP, down to
+`synth4-core`, `synth4-wt-io` and `synth4-graph`.
+
+Rough edges:
+
+- The ownership page lists many single devices (`Lfo`, `Chorus`,
+  `Flanger`) since they rank high; trees for engine types come first.
+- System map edges cross freely within the synth4 subsystem; 24 crates
+  with many dependencies do not lay out cleanly in layers.
+- `megaspace-loudness` and `megaspace-reverb` are drawn as part of synth4,
+  which by dependency they are.

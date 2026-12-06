@@ -102,6 +102,19 @@ pub fn rank(arch: &mut Arch) {
     }
     arch.edges.sort_by_key(|e| (e.from, e.to, e.kind));
     arch.exec.renumber(&new_id);
+    for dep in &mut arch.crate_deps {
+        for item in &mut dep.items {
+            *item = new_id[*item as usize];
+        }
+        dep.items.sort();
+    }
+    for node in &mut arch.nodes {
+        for field in &mut node.holds {
+            for t in &mut field.targets {
+                *t = new_id[*t as usize];
+            }
+        }
+    }
 }
 
 /// Classify nodes, finding components by fixpoint: a type that holds a component is one.
@@ -239,6 +252,7 @@ mod tests {
             metrics: Metrics::default(),
             contexts: Vec::new(),
             context: None,
+            holds: Vec::new(),
         }
     }
 
@@ -253,6 +267,7 @@ mod tests {
         let mut arch = Arch {
             target_directory: Default::default(),
             crates: Vec::new(),
+            crate_deps: Vec::new(),
             nodes: vec![
                 node("helper", NodeKind::Function, "core"),
                 node("Device", NodeKind::Trait, "core"),

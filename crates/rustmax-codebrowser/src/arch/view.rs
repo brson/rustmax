@@ -419,15 +419,45 @@ pub(super) fn node_panel(
         "loc": format!("{}:{}", node.file, node.line + 1),
         "why": super::report::reasons(node),
         "runs": runs,
+        "tree": super::own::roots(arch).contains(&id).then(|| format!("own.html#{}", super::own::anchor(id))),
         "groups": groups,
     })
 }
 
-/// Which page a header links from.
+/// The pages of the site, in navigation order.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum PageKind {
+    System,
     Concepts,
     Execution,
+    Ownership,
+}
+
+impl PageKind {
+    const ALL: [PageKind; 4] = [PageKind::System, PageKind::Concepts, PageKind::Execution, PageKind::Ownership];
+
+    fn file(self) -> &'static str {
+        match self {
+            PageKind::System => "system.html",
+            PageKind::Concepts => "index.html",
+            PageKind::Execution => "exec.html",
+            PageKind::Ownership => "own.html",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            PageKind::System => "system map",
+            PageKind::Concepts => "concept map",
+            PageKind::Execution => "execution",
+            PageKind::Ownership => "ownership",
+        }
+    }
+
+    /// Whether the page is a map of boxes, with zoom and a side panel.
+    fn is_map(self) -> bool {
+        self != PageKind::Ownership
+    }
 }
 
 /// The parts of a page that differ between views.
@@ -452,9 +482,20 @@ pub(super) fn shell(arch: &Arch, page: Page) -> String {
     // Keep `</script>` in strings from ending the script element.
     let data = data.replace("</", "<\\/");
     let title = escape(workspace_title(arch));
-    let (view, nav) = match page.kind {
-        PageKind::Concepts => ("concept map", r#"<b>concepts</b> <a href="exec.html">execution</a>"#),
-        PageKind::Execution => ("execution", r#"<a href="index.html">concepts</a> <b>execution</b>"#),
+    let view = page.kind.title();
+    let nav: Vec<String> = PageKind::ALL
+        .iter()
+        .map(|k| if *k == page.kind { format!("<b>{}</b>", k.title()) } else { format!(r#"<a href="{}">{}</a>"#, k.file(), k.title()) })
+        .collect();
+    let nav = nav.join(" ");
+    let (zoom, panel, script) = if page.kind.is_map() {
+        (
+            r#"<span class="zoom"><button data-zoom="out" title="Zoom out">-</button><button data-zoom="fit" title="Fit to width">fit</button><button data-zoom="in" title="Zoom in">+</button></span>"#,
+            format!(r#"<aside id="panel"><p class="hint">{}</p></aside>"#, page.hint),
+            format!("<script>const ITEMS = {data};</script>\n<script>{JS}</script>"),
+        )
+    } else {
+        ("", String::new(), String::new())
     };
     format!(
         r#"<!DOCTYPE html>
@@ -471,25 +512,23 @@ pub(super) fn shell(arch: &Arch, page: Page) -> String {
   <nav>{nav}</nav>
   <div class="controls">
     {controls}
-    <span class="zoom"><button data-zoom="out" title="Zoom out">-</button><button data-zoom="fit" title="Fit to width">fit</button><button data-zoom="in" title="Zoom in">+</button></span>
+    {zoom}
   </div>
 </header>
 <main>
   <div id="canvas">{canvas}</div>
-  <aside id="panel"><p class="hint">{hint}</p></aside>
+  {panel}
 </main>
 <footer>
 {footer}
 </footer>
-<script>const ITEMS = {data};</script>
-<script>{JS}</script>
+{script}
 </body>
 </html>
 "#,
         controls = page.controls,
         canvas = page.canvas,
         footer = page.footer,
-        hint = page.hint,
     )
 }
 
@@ -577,6 +616,7 @@ mod tests {
             metrics: Metrics::default(),
             contexts: Vec::new(),
             context: None,
+            holds: Vec::new(),
         }
     }
 
@@ -585,6 +625,7 @@ mod tests {
         Arch {
             target_directory: Default::default(),
             crates: Vec::new(),
+            crate_deps: Vec::new(),
             nodes: vec![
                 node("Device", Role::Trait),
                 node("Engine", Role::Component),

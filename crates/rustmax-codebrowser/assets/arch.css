@@ -128,6 +128,14 @@ a.focus { cursor: pointer; text-decoration: underline dotted; }
 #map.hide-uses .e-uses,
 #map.hide-signature .e-signature { display: none; }
 
+/* The system map. */
+.frame rect { fill: none; stroke: var(--border); stroke-width: 1.5; }
+.frame text { fill: var(--ink-2); font-size: 13px; font-weight: 600; }
+.r-crate .bar, .sw.r-crate { fill: var(--ink-3); background: var(--ink-3); }
+.e-dep { stroke: var(--edge); stroke-width: 1.5; }
+#map.hide-labels .labels .wire { display: none; }
+#map.hide-labels.focus .labels .wire.on { display: inline; }
+
 /* The execution view. */
 .lane rect { fill: var(--surface-2); stroke: var(--border); }
 .lane-shared rect { fill: none; stroke-dasharray: 5 4; }
@@ -147,6 +155,28 @@ table.life tr.assoc td:first-child { color: var(--ink-3); }
 table.life td:first-child { padding-left: 14px; }
 table.life tr.trait td:first-child { padding-left: 0; }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ink-2); }
+
+/* The ownership trees. */
+.own { display: flex; gap: 24px; align-items: flex-start; }
+.roots { flex: none; width: 220px; position: sticky; top: 0; max-height: 100vh; overflow: auto; }
+.roots h2, .tree h2 { font-size: 15px; margin: 0 0 6px; }
+.roots ul { list-style: none; padding: 0; margin: 0; }
+.roots li { margin: 2px 0; }
+.roots a { text-decoration: none; display: inline-flex; gap: 6px; align-items: center; }
+.trees { flex: 1; min-width: 0; }
+.tree { margin-bottom: 22px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.tree ul { list-style: none; margin: 0; padding-left: 18px; border-left: 1px solid var(--border); }
+.tree > ul { padding-left: 12px; }
+.tree li { margin: 3px 0; }
+.tree summary { cursor: pointer; }
+.tree code { font-size: 12.5px; color: var(--ink-2); }
+.tree .tn { font-weight: 600; text-decoration: none; border-bottom: 2px solid var(--ink-3); }
+.tree .tn.r-trait { border-color: var(--trait); }
+.tree .tn.r-component { border-color: var(--component); }
+.tree .tn.r-data { border-color: var(--data); }
+.tm { color: var(--ink-3); font-size: 12px; }
+.plain { color: var(--ink-3); font-size: 12.5px; }
+.badge { font-size: 11px; padding: 0 5px; border: 1px solid var(--ink-3); border-radius: 8px; color: var(--ink-2); }
 
 /* Focus: the selection and its neighbors stay, the rest fades. */
 #map.focus .n, #map.focus .e { opacity: 0.15; }

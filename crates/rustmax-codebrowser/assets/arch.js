@@ -42,6 +42,11 @@
     }
     panel.append(meta);
     if (item.summary) panel.append(el("p", {}, item.summary));
+    if (item.tree) {
+      const holds = el("div", { class: "why" });
+      holds.append(el("a", { href: item.tree }, "What it holds"));
+      panel.append(holds);
+    }
     if (item.why) panel.append(el("div", { class: "why" }, `Ranked for: ${item.why}`));
     if (item.runs && item.runs.length) panel.append(el("div", { class: "why" }, `Runs in: ${item.runs.join(", ")}`));
     for (const group of item.groups) {
