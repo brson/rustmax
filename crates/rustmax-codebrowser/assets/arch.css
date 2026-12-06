@@ -158,7 +158,8 @@ table.life tr.trait td:first-child { padding-left: 0; }
 
 /* The ownership trees. */
 .own { display: flex; gap: 24px; align-items: flex-start; }
-.roots { flex: none; width: 220px; position: sticky; top: 0; max-height: 100vh; overflow: auto; }
+.roots { display: block; flex: none; width: 220px; position: sticky; top: 0; max-height: 100vh; overflow: auto; }
+.roots .tm { display: block; }
 .roots h2, .tree h2 { font-size: 15px; margin: 0 0 6px; }
 .roots ul { list-style: none; padding: 0; margin: 0; }
 .roots li { margin: 2px 0; }

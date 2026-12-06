@@ -181,6 +181,7 @@ impl<'a> Builder<'a> {
             edges.into_iter().map(|((from, to, kind), count)| Edge { from, to, kind, count }).collect();
         edges.sort_by_key(|e| (e.from, e.to, e.kind));
 
+        self.exec.value_traits = self.value_traits.clone();
         let exec::Built { exec, node_contexts, homes, used_names } = exec::build(exec::Input {
             facts: std::mem::take(&mut self.exec),
             index: self.index,
@@ -199,6 +200,11 @@ impl<'a> Builder<'a> {
         for name in self.overrides.contexts.keys() {
             if !self.used_overrides.contains(name) {
                 eprintln!("warning: {}: no context enters or is started by `{name}`", Overrides::FILE);
+            }
+        }
+        for entry in &self.overrides.spines.entries {
+            if !self.used_overrides.contains(entry) {
+                eprintln!("warning: {}: no function `{entry}` to draw a spine from", Overrides::FILE);
             }
         }
         for ((node, contexts), home) in self.nodes.iter_mut().zip(node_contexts).zip(homes) {

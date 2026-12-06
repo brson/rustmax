@@ -416,17 +416,20 @@ pub(super) enum PageKind {
     System,
     Concepts,
     Execution,
+    Spines,
     Ownership,
 }
 
 impl PageKind {
-    const ALL: [PageKind; 4] = [PageKind::System, PageKind::Concepts, PageKind::Execution, PageKind::Ownership];
+    const ALL: [PageKind; 5] =
+        [PageKind::System, PageKind::Concepts, PageKind::Execution, PageKind::Spines, PageKind::Ownership];
 
     fn file(self) -> &'static str {
         match self {
             PageKind::System => "system.html",
             PageKind::Concepts => "index.html",
             PageKind::Execution => "exec.html",
+            PageKind::Spines => "spine.html",
             PageKind::Ownership => "own.html",
         }
     }
@@ -436,13 +439,14 @@ impl PageKind {
             PageKind::System => "system map",
             PageKind::Concepts => "concept map",
             PageKind::Execution => "execution",
+            PageKind::Spines => "call spines",
             PageKind::Ownership => "ownership",
         }
     }
 
     /// Whether the page is a map of boxes, with zoom and a side panel.
     fn is_map(self) -> bool {
-        self != PageKind::Ownership
+        !matches!(self, PageKind::Ownership | PageKind::Spines)
     }
 }
 

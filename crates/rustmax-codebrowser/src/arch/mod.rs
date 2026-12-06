@@ -14,6 +14,7 @@ mod lanes;
 mod markdown;
 mod own;
 mod rank;
+mod spine;
 mod report;
 mod system;
 mod view;
@@ -26,6 +27,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub use exec::{Channel, ChannelKind, Context, ContextKind, Exec, Lifecycle, LifecycleMethod};
+pub use spine::{Note, Spine, Step, StepKind};
 pub use diff::diff;
 pub use markdown::markdown;
 pub use report::report;
@@ -52,12 +54,24 @@ pub struct Config {
 /// # Names for contexts, by the path of the function they enter or of the one that starts them.
 /// "synth4_backend::driver::DriverCallback::process" = "audio thread"
 /// caller = "control thread"
+///
+/// [spines]
+/// # Functions to draw call spines from, besides the binaries' `main`s and each context's entries.
+/// entries = ["synth4_engine::RtParallelEngine::process"]
 /// ```
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Overrides {
     pub hide: Hide,
     pub contexts: BTreeMap<String, String>,
+    pub spines: Spines,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Spines {
+    /// Paths of functions to draw call spines from, besides the binaries' `main`s and the contexts.
+    pub entries: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -325,6 +339,7 @@ pub fn write_site(arch: &Arch, output: Option<&Path>, budget: Budget) -> AnyResu
     lanes::write(arch, &output, source_base.as_deref())?;
     system::write(arch, &output, source_base.as_deref())?;
     own::write(arch, &output, source_base.as_deref())?;
+    spine::write(arch, &output, source_base.as_deref())?;
     let md = output.join("arch.md");
     std::fs::write(&md, markdown(arch, budget)).with_context(|| format!("failed to write {}", md.display()))?;
     let json = output.join("arch.json");

@@ -7,13 +7,18 @@
 //! Scores are left out, since they shift with every edit; order alone carries rank.
 
 use super::view::Budget;
-use super::{Arch, ChannelKind, ContextKind, EdgeKind, NodeId, Role};
+use super::{Arch, ChannelKind, ContextKind, EdgeKind, NodeId, Note, Role, Step, StepKind};
 use std::fmt::Write;
 
 /// Items listed in one relation of a node, before the rest are counted.
 const MAX_RELATED: usize = 5;
 const MAX_FIELDS: usize = 6;
 const MAX_LIFECYCLES: usize = 8;
+/// Levels of each call spine at most, below its entry.
+const SPINE_DEPTH: usize = 3;
+/// Lines of each call spine: it goes as deep as fits.
+const SPINE_LINES: usize = 30;
+const MAX_SPINES: usize = 8;
 
 /// Render the architecture as markdown.
 pub fn markdown(arch: &Arch, budget: Budget) -> String {
@@ -31,6 +36,7 @@ pub fn markdown(arch: &Arch, budget: Budget) -> String {
     subsystems(arch, w);
     abstractions(arch, budget, w);
     execution(arch, w);
+    spines(arch, w);
     out
 }
 
@@ -334,5 +340,78 @@ mod tests {
         assert!(md.contains("Uses `core`."));
         assert!(md.contains("- `Device` in `core` (`core/src/lib.rs:10`): The Device."));
         assert!(md.contains("  - holds `devices: Vec<Box<dyn Device>>`"));
+    }
+}
+
+fn spines(arch: &Arch, w: &mut String) {
+    if arch.exec.spines.is_empty() {
+        return;
+    }
+    writeln!(w, "## Call spines\n").unwrap();
+    writeln!(
+        w,
+        "What happens from each entry point, in order: calls that leave the caller's file, \
+         calls through traits, and contexts started, a few levels deep.\n"
+    )
+    .unwrap();
+    for spine in arch.exec.spines.iter().take(MAX_SPINES) {
+        let context = &arch.exec.contexts[spine.context as usize].name;
+        // A spine from one function is headed by it.
+        let steps = match &spine.steps[..] {
+            [only] if only.label == spine.title => &only.steps[..],
+            steps => steps,
+        };
+        if steps.is_empty() {
+            continue;
+        }
+        if *context == spine.title {
+            writeln!(w, "### {context}\n").unwrap();
+        } else {
+            writeln!(w, "### `{}`, in {context}\n", spine.title).unwrap();
+        }
+        let mut depth = (1..=SPINE_DEPTH).rev().find(|d| count_steps(steps, *d) <= SPINE_LINES).unwrap_or(1);
+        // Too little to say anything: a level more, cut short.
+        if depth < SPINE_DEPTH && count_steps(steps, depth) < SPINE_LINES / 3 {
+            depth += 1;
+        }
+        let mut lines = 0;
+        spine_steps(steps, 0, depth, &mut lines, w);
+        if lines >= SPINE_LINES {
+            writeln!(w, "- ...").unwrap();
+        }
+        writeln!(w).unwrap();
+    }
+}
+
+/// The number of steps in the top `depth` levels.
+fn count_steps(steps: &[Step], depth: usize) -> usize {
+    if depth == 0 {
+        return 0;
+    }
+    steps.iter().map(|s| 1 + count_steps(&s.steps, depth - 1)).sum()
+}
+
+fn spine_steps(steps: &[Step], depth: usize, max_depth: usize, lines: &mut usize, w: &mut String) {
+    for step in steps {
+        if *lines >= SPINE_LINES {
+            return;
+        }
+        *lines += 1;
+        let indent = "  ".repeat(depth);
+        let text = match step.kind {
+            StepKind::Call => format!("`{}`", step.label),
+            StepKind::Dispatch => format!("`{}`, through the trait", step.label),
+            StepKind::Spawn => format!("starts {}", step.label),
+        };
+        let note = match step.note {
+            Some(Note::Above) => " (above)".to_string(),
+            Some(Note::More(n)) => format!(" (and {n} more implementations)"),
+            Some(Note::Deeper) => String::new(),
+            None => String::new(),
+        };
+        writeln!(w, "{indent}- {text}{note}").unwrap();
+        if depth + 1 < max_depth {
+            spine_steps(&step.steps, depth + 1, max_depth, lines, w);
+        }
     }
 }

@@ -9,7 +9,7 @@ crosses between threads, in what order things are called).
 The MVP target is `brson/synth4`: 28 crates, roughly 200k lines, written
 mostly by agents, with a hand-written `botdocs/design.md` to check against.
 
-Status: phases 1 to 4 are implemented as `rustmax arch [WORKSPACE] [--scip
+Status: phases 1 to 5 are implemented as `rustmax arch [WORKSPACE] [--scip
 INDEX] [-o DIR] [--report [N]]`, in `crates/rustmax-codebrowser/src/arch/`.
 It writes to `target/rmxarch`: `system.html` (system map), `index.html`
 (concept map), `exec.html` (execution view), `own.html` (ownership trees),
@@ -17,7 +17,8 @@ It writes to `target/rmxarch`: `system.html` (system map), `index.html`
 (the whole graph). `--md` prints `arch.md`; `--diff-from OLD/arch.json`
 prints what changed since an earlier run; `--report` prints the ranked
 text report used for tuning. `rmx-arch.toml` at the workspace root hides
-items and names contexts. Of phase 5, the call spine is not done.
+items, names contexts, and names more entry points for call spines.
+`spine.html` (call spines) is the fifth page. All phases are implemented.
 
 
 ## Implementation notes
@@ -664,3 +665,62 @@ Still wrong, not fixed:
   zoom.
 - Test-harness parallelism (`ExampleTestRunner` in `datalove-exampletest`)
   shows as a context; it is a library crate, so nothing marks it as tests.
+
+
+## Call spines
+
+`arch/spine.rs`, `spine.html`, and a section of `arch.md`. From each entry
+point, the calls in source order, keeping only:
+
+- calls into a function in another file (a step, expanded beneath);
+- calls through a trait method with several implementations (a "through
+  trait" step, with up to four implementations beneath, sorted by name);
+- contexts started (a "starts" step, from the spawn sites `exec` found).
+
+Calls to a function in the same file are walked through in place, so a
+module's private helpers vanish and their calls show where they happen.
+Left out: trait methods without `self` and the methods of `Copy`-supertrait
+traits (numeric conversions, math kernels), calls to workspace spawners
+(the context they start stands for them), and calls to functions under 15
+lines that show nothing beneath them, like accessors. Each function is
+expanded once per spine; a later call to it shows "(above)" only if its
+first expansion had three or more steps, and is otherwise judged as a leaf.
+
+Entry points: the binaries' `main`s (not under `tests/`, `benches/`, or
+`examples/`, judged by the node's file since a package's binaries share one
+SCIP `main` symbol), the functions `[spines] entries` names in
+`rmx-arch.toml` (by path, running in their node's home context), and each
+started context's entry functions. At most 16.
+
+Depth is chosen per spine: it is rebuilt at depth 1, 2, ... and the deepest
+that stays under 300 steps is kept, so the top levels are always whole and
+cut steps say "(calls on)". `arch.md` shows the first 8 spines, each to the
+depth whose steps fit in 30 lines, or one level more, cut, if that is too
+little to say anything.
+
+The data are `Exec::spines` in `arch.json`. Each function's calls come from
+the same SCIP pass that builds contexts, recorded with their positions.
+
+On synth4 the audio thread's spine is the design doc's processing path:
+`DriverCallback::process` applies updates and parameters, advances the clip
+player and transport, then `RtParallelEngine::render` -> `ProcessNode::process`
+-> `AudioDevice::process` through the trait. mediadb's `main` shows the
+engine's service threads and where each starts its own. On datalove the
+REPL worker's spine is `start_engine` -> `Engine::with_local` ->
+`ModuleCompiler::compile`, then `worker_thread` -> `Session::eval` ->
+`Engine::eval` -> `ScriptCompiler::compile_source` and the executor, and each
+`warm` context's spine is its phase's query.
+
+Weak spots:
+
+- A dispatcher function like datalove's `Cli::run`, one large match over
+  subcommands, lists everything the program can do at one level and leaves
+  room for little below it.
+- Order is source order, not execution order: branches and loops are
+  flattened, and what runs only on error sits beside the main path.
+- Closures passed to functions that are not spawners (iterator adapters,
+  callbacks) are attributed to the enclosing function, which is right for
+  `map` and wrong for a callback registered for later.
+- Spines are not in the architecture diff.
+- The side navigation of `own.html` and `spine.html` was laid out as a row
+  by the header's `nav` rule; `.roots` now overrides it.

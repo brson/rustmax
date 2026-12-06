@@ -14,6 +14,7 @@
 //! Channels are found by type: fields and parameters holding the ends of a queue,
 //! and types that map shared memory.
 
+use super::spine::{self, Spine, Step};
 use super::{Edge, EdgeKind, Node, NodeId, Overrides};
 use crate::index::{Index, SymId, Target};
 use rmx::prelude::*;
@@ -35,6 +36,8 @@ pub(super) struct Facts {
     /// Workspace functions that take a closure they run in another context.
     pub spawners: HashMap<SymId, Spawner>,
     pub endpoints: Vec<Endpoint>,
+    /// Traits with `Copy` as a supertrait, like numeric abstractions.
+    pub value_traits: HashSet<SymId>,
 }
 
 /// A workspace function that runs closures it is given in another context.
@@ -65,6 +68,9 @@ pub struct Exec {
     pub channels: Vec<Channel>,
     /// For each trait some context calls, which contexts call each method.
     pub lifecycles: Vec<Lifecycle>,
+    /// What happens from each entry point.
+    #[serde(default)]
+    pub spines: Vec<Spine>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -170,11 +176,23 @@ impl Exec {
         for l in &mut self.lifecycles {
             l.trait_ = new_id[l.trait_ as usize];
         }
+        fn renumber_steps(steps: &mut [Step], new_id: &[u32]) {
+            for step in steps {
+                step.node = step.node.map(|n| new_id[n as usize]);
+                renumber_steps(&mut step.steps, new_id);
+            }
+        }
+        for spine in &mut self.spines {
+            renumber_steps(&mut spine.steps, new_id);
+        }
         // Most important first: by the best-ranked node at either end.
         self.channels.sort_by_key(|ch| ch.senders.iter().chain(&ch.receivers).min().copied());
         self.lifecycles.sort_by_key(|l| l.trait_);
     }
 }
+
+/// Spines written: the binaries' `main`s and the overrides' entries first, then contexts by reach.
+const MAX_SPINES: usize = 16;
 
 /// What kind of context an external function starts, if any.
 fn external_spawn(path: &str) -> Option<ContextKind> {
@@ -212,7 +230,7 @@ fn maps_memory(path: &str) -> bool {
 }
 
 /// A zero-based `(line, byte column)` position.
-type Pos = (u32, u32);
+pub(super) type Pos = (u32, u32);
 /// A start and an end position, exclusive.
 type Range = (Pos, Pos);
 
@@ -222,6 +240,8 @@ struct Site {
     via: SymId,
     file: String,
     line: u32,
+    /// The position of the called function's name.
+    at: Pos,
     /// The function the call is in.
     caller: SymId,
     /// The call's arguments, whose code runs in the new context.
@@ -333,12 +353,14 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
                 }
                 (_, None) => call.args.clone(),
             };
-            sites.push(Site { kind, via, file: path.to_string(), line, caller, args });
+            sites.push(Site { kind, via, file: path.to_string(), line, at: (line, col), caller, args });
         }
     }
 
     // Calls, each attributed to the closure of a context it is inside, or else the enclosing function.
     let mut calls_from: HashMap<Caller, BTreeSet<SymId>> = HashMap::new();
+    // Each function's calls and the contexts it starts, in source order, for the spines.
+    let mut events: HashMap<SymId, Vec<(Pos, spine::Event)>> = HashMap::new();
     let mut called: HashSet<SymId> = HashSet::new();
     let mut ranges_by_file: HashMap<&str, Vec<(Range, u32)>> = HashMap::new();
     for (i, site) in sites.iter().enumerate() {
@@ -366,6 +388,9 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
                     _ => continue,
                 },
             };
+            if let Caller::Fn(f) = caller {
+                events.entry(f).or_default().push((pos, spine::Event::Call(sym)));
+            }
             calls_from.entry(caller).or_default().insert(sym);
             called.insert(sym);
         }
@@ -389,6 +414,8 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
         reach: 0,
     }];
     let mut roots: Vec<Vec<SymId>> = vec![Vec::new()];
+    // Where each context is started: the function, the position, and the context.
+    let mut started: Vec<(SymId, Pos, u32)> = Vec::new();
     for (i, site) in sites.iter().enumerate() {
         let entry_fns: Vec<SymId> =
             calls_from.get(&Caller::Context(i as u32 + 1)).into_iter().flatten().copied().collect();
@@ -430,6 +457,7 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
             entry_nodes: entry_nodes.into_iter().collect(),
             reach: 0,
         });
+        started.push((site.caller, site.at, contexts.len() as u32 - 1));
         roots.push(entry_fns);
     }
     // The caller's context starts at functions nothing in the workspace calls,
@@ -599,7 +627,7 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
             v
         })
         .collect();
-    let home = home.into_iter().map(|h| h.map(|c| new_ctx[c as usize])).collect();
+    let home: Vec<Option<u32>> = home.into_iter().map(|h| h.map(|c| new_ctx[c as usize])).collect();
     for l in &mut lifecycles {
         for m in &mut l.methods {
             for c in &mut m.contexts {
@@ -609,7 +637,66 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
         }
     }
 
-    Ok(Built { exec: Exec { contexts, channels, lifecycles }, node_contexts, homes: home, used_names })
+    // Spines, from the binaries' `main`s, the entries the overrides name, and each started context.
+    for (f, at, ctx) in started {
+        events.entry(f).or_default().push((at, spine::Event::Spawn(new_ctx[ctx as usize])));
+    }
+    for list in events.values_mut() {
+        list.sort();
+        // A function called twice is one step, where it is first called;
+        // a call to a workspace spawner is the context it starts.
+        let mut first = HashSet::new();
+        list.retain(|(_, e)| match e {
+            spine::Event::Call(f) => !facts.spawners.contains_key(f) && first.insert(*f),
+            spine::Event::Spawn(_) => true,
+        });
+    }
+    // By the node's file: binaries of one package share a `main` symbol, whose definition can be any of theirs.
+    let in_tests = |f: SymId| {
+        let Some(node) = resolve(f) else { return true };
+        nodes[node as usize].file.split('/').any(|dir| matches!(dir, "tests" | "benches" | "examples"))
+    };
+    let mut entries: Vec<(String, u32, Vec<SymId>)> = Vec::new();
+    let mut mains: Vec<SymId> =
+        roots[0].iter().copied().filter(|f| index.symbols[*f as usize].name == "main" && !in_tests(*f)).collect();
+    mains.sort_by_cached_key(|f| index.symbols[*f as usize].display_path());
+    for f in mains {
+        entries.push((spine::label(index, f), 0, vec![f]));
+    }
+    for entry in &overrides.spines.entries {
+        let found = fn_set.iter().copied().filter(|f| super::without_generics(&index.symbols[*f as usize].display_path()) == *entry).min();
+        if let Some(f) = found {
+            used_names.push(entry.clone());
+            // The context its node belongs to, or else the caller's.
+            let ctx = resolve(f).and_then(|n| home[n as usize]).unwrap_or(0);
+            entries.push((spine::label(index, f), ctx, vec![f]));
+        }
+    }
+    for (old, ctx_roots) in roots.iter().enumerate().skip(1) {
+        if !ctx_roots.is_empty() {
+            let ctx = new_ctx[old];
+            entries.push((contexts[ctx as usize].name.clone(), ctx, ctx_roots.clone()));
+        }
+    }
+    entries.sort_by_key(|(_, ctx, _)| *ctx);
+    entries.truncate(MAX_SPINES);
+    let spawn_sites: Vec<(String, u32, String)> =
+        contexts.iter().map(|c| (c.file.clone().unwrap_or_default(), c.line, c.name.clone())).collect();
+    let lengths: HashMap<SymId, u32> = facts.fn_spans.values().flatten().map(|(first, last, f)| (*f, last - first + 1)).collect();
+    // Trait methods that are not calls on objects: associated functions, and the methods of numeric traits.
+    let associated: HashSet<SymId> = facts
+        .trait_methods
+        .iter()
+        .flat_map(|(tr, methods)| methods.iter().map(move |m| (tr, m)))
+        .filter(|(tr, (_, _, receiver))| !receiver || facts.value_traits.contains(tr))
+        .map(|(_, (_, m, _))| *m)
+        .collect();
+    let spines = spine::build(
+        &spine::Input { index, facts: &facts, resolve, events: &events, spawn_sites: &spawn_sites, lengths: &lengths, associated: &associated },
+        &entries,
+    );
+
+    Ok(Built { exec: Exec { contexts, channels, lifecycles, spines }, node_contexts, homes: home, used_names })
 }
 
 /// Pair channel ends by family and item type.
