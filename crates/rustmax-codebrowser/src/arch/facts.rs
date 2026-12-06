@@ -52,6 +52,8 @@ pub struct Builder<'a> {
     overrides: Overrides,
     /// The hidden paths and context names that matched something, to warn of those that did not.
     used_overrides: HashSet<String>,
+    /// For files with functions an attribute macro rewrote: the last line of each function, by the line of its name.
+    fn_ends: HashMap<String, HashMap<u32, u32>>,
 }
 
 impl<'a> Builder<'a> {
@@ -80,6 +82,7 @@ impl<'a> Builder<'a> {
             value_traits: HashSet::new(),
             field_counts: HashMap::new(),
             workspace_root: metadata.workspace_root.clone(),
+            fn_ends: HashMap::new(),
             exec: default(),
             field_details: HashMap::new(),
             overrides,
@@ -211,6 +214,31 @@ impl<'a> Builder<'a> {
     }
 }
 
+/// The zero-based last line of each function in a source file, by the line of its name.
+fn fn_ends(source: &str) -> HashMap<u32, u32> {
+    struct Ends(HashMap<u32, u32>);
+    impl Ends {
+        fn add(&mut self, ident: &syn::Ident, body: &syn::Block) {
+            use syn::spanned::Spanned;
+            self.0.insert(ident.span().start().line as u32 - 1, body.span().end().line as u32 - 1);
+        }
+    }
+    impl<'ast> syn::visit::Visit<'ast> for Ends {
+        fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+            self.add(&f.sig.ident, &f.block);
+            syn::visit::visit_item_fn(self, f);
+        }
+        fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+            self.add(&f.sig.ident, &f.block);
+            syn::visit::visit_impl_item_fn(self, f);
+        }
+    }
+    let Ok(file) = syn::parse_file(source) else { return HashMap::new() };
+    let mut ends = Ends(HashMap::new());
+    syn::visit::Visit::visit_file(&mut ends, &file);
+    ends.0
+}
+
 /// For each line of a file, the owner of the innermost span covering it.
 pub(super) fn paint_lines(spans: &[(u32, u32, SymId)]) -> Vec<Option<SymId>> {
     let Some(last) = spans.iter().map(|s| s.1).max() else { return Vec::new() };
@@ -322,10 +350,34 @@ impl Extractor<'_, '_, '_> {
     }
 
     fn span(&mut self, id: &Id, owner: SymId) {
-        let Some(span) = self.krate.index.get(id).and_then(|i| i.span.as_ref()) else { return };
-        let Some(loc) = self.m.location(id) else { return };
-        let (first, last) = (span.begin.0 as u32 - 1, span.end.0 as u32 - 1);
-        self.b.spans.entry(loc.path).or_default().push((first, last, owner));
+        let Some((path, first, last)) = self.lines(id, owner) else { return };
+        self.b.spans.entry(path).or_default().push((first, last, owner));
+    }
+
+    /// The file and zero-based first and last lines of an item.
+    ///
+    /// rustdoc gives an item an attribute macro rewrote, like a `#[salsa::tracked]` function,
+    /// the attribute's span alone; then the function's own extent comes from the source.
+    fn lines(&mut self, id: &Id, sym: SymId) -> Option<(String, u32, u32)> {
+        let span = self.krate.index.get(id)?.span.as_ref()?;
+        let loc = self.m.location(id)?;
+        let (first, mut last) = (span.begin.0 as u32 - 1, span.end.0 as u32 - 1);
+        if let Some(def) = &self.b.index.symbols[sym as usize].def
+            && def.path == loc.path
+            && def.line > last
+        {
+            if !self.b.fn_ends.contains_key(&loc.path) {
+                let file = self.b.workspace_root.join(&loc.path);
+                // SCIP indexed this file, so it is there to read.
+                let source = std::fs::read_to_string(&file)
+                    .unwrap_or_else(|e| panic!("failed to read {}: {e}", file.display()));
+                self.b.fn_ends.insert(loc.path.clone(), fn_ends(&source));
+            }
+            if let Some(end) = self.b.fn_ends[&loc.path].get(&def.line) {
+                last = *end;
+            }
+        }
+        Some((loc.path, first, last))
     }
 
     fn relate(&mut self, from: SymId, to: SymId, kind: EdgeKind) {
@@ -454,28 +506,41 @@ impl Extractor<'_, '_, '_> {
     /// Record a function's or method's span, the ends of channels it takes,
     /// and whether it runs a closure in another context.
     fn function(&mut self, id: &Id, sym: SymId, f: &Function) {
-        let Some(loc) = self.m.location(id) else { return };
-        if let Some(span) = &self.krate.index[id].span {
-            let (first, last) = (span.begin.0 as u32 - 1, span.end.0 as u32 - 1);
-            self.b.exec.fn_spans.entry(loc.path).or_default().push((first, last, sym));
-        }
+        let Some((path, first, last)) = self.lines(id, sym) else { return };
+        self.b.exec.fn_spans.entry(path).or_default().push((first, last, sym));
         for (_, ty) in &f.sig.inputs {
             self.endpoints(sym, ty);
         }
-        let param_bounds = f.generics.params.iter().filter_map(|p| match &p.kind {
-            GenericParamDefKind::Type { bounds, .. } => Some(&bounds[..]),
-            _ => None,
-        });
-        let where_bounds = f.generics.where_predicates.iter().filter_map(|p| match p {
-            WherePredicate::BoundPredicate { bounds, .. } => Some(&bounds[..]),
-            _ => None,
-        });
-        let impl_bounds = f.sig.inputs.iter().filter_map(|(_, t)| match t {
-            Type::ImplTrait(bounds) => Some(&bounds[..]),
-            _ => None,
-        });
-        if param_bounds.chain(where_bounds).chain(impl_bounds).any(is_sent_closure) {
-            self.b.exec.spawners.insert(sym);
+        // The parameters taking a closure another thread runs, by type parameter or `impl Trait`.
+        let mut sent_generics: HashSet<&str> = f
+            .generics
+            .params
+            .iter()
+            .filter(|p| matches!(&p.kind, GenericParamDefKind::Type { bounds, .. } if is_sent_closure(bounds)))
+            .map(|p| p.name.as_str())
+            .collect();
+        for pred in &f.generics.where_predicates {
+            if let WherePredicate::BoundPredicate { type_: Type::Generic(name), bounds, .. } = pred
+                && is_sent_closure(bounds)
+            {
+                sent_generics.insert(name);
+            }
+        }
+        let sent: Vec<usize> = f
+            .sig
+            .inputs
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, ty))| match ty {
+                Type::ImplTrait(bounds) => is_sent_closure(bounds),
+                Type::Generic(name) => sent_generics.contains(name.as_str()),
+                _ => false,
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if !sent.is_empty() {
+            let receiver = f.sig.inputs.first().is_some_and(|(name, _)| name == "self");
+            self.b.exec.spawners.insert(sym, exec::Spawner { sent, receiver });
         }
     }
 
@@ -731,7 +796,7 @@ impl Extractor<'_, '_, '_> {
     }
 }
 
-/// Whether bounds describe a closure that can be sent to another thread.
+/// Whether bounds describe a closure that can be sent to, or shared with, another thread.
 fn is_sent_closure(bounds: &[GenericBound]) -> bool {
     let names: Vec<&str> = bounds
         .iter()
@@ -740,7 +805,7 @@ fn is_sent_closure(bounds: &[GenericBound]) -> bool {
             _ => None,
         })
         .collect();
-    names.iter().any(|n| matches!(*n, "Fn" | "FnMut" | "FnOnce")) && names.contains(&"Send")
+    names.iter().any(|n| matches!(*n, "Fn" | "FnMut" | "FnOnce")) && names.iter().any(|n| matches!(*n, "Send" | "Sync"))
 }
 
 /// For a type named like one end of a channel, whether it is the sending end.

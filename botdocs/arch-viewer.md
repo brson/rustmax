@@ -590,3 +590,77 @@ caller = "control thread"
 
 This removes `SyncedByReset` and the sandbox test thread, so DSP types no
 longer show a third context.
+
+
+## Second workspace: brson/datalove
+
+datalove is a compiler: 47 crates, about 244k lines, salsa-based, with a
+REPL whose UI talks to an engine thread, and a parallel compile on rayon.
+Its `botdocs/compiler-guide.md` and `repl-architecture.md` are the ground
+truth. SCIP takes about 2 minutes, the first rustdoc pass about 1 minute.
+No `rmx-arch.toml` was used.
+
+What it got right without changes: the subsystem map shows the compiler
+pipeline top-down (compiler, then tycheck, ownership and lower, then
+resolve and sema, then parser, ast and ir, then datalit); the key traits
+are the guide's extension points (`Fs`, `CallDispatcher`, `CtfeEvaluator`,
+`DbClone`, `ReplExecutor`, `NativeResolver`); and the REPL's worker thread
+with its `WorkerRequest`/`WorkerResponse` mpsc queues was found exactly.
+
+What was wrong, and is fixed:
+
+- The run aborted: `cargo rustdoc` fails on `datalove-fuzz`'s binaries,
+  which need a feature off by default. Targets whose `required-features`
+  are not all default are now skipped, with a note.
+- Every IR enum (`IrType`, `Instruction`, `ConstValue`, `IrBlock`) was a
+  component, leading the list, because `IrType` implements `IrTypeExt`, an
+  extension trait, and component status spread to everything holding an
+  `IrType`. Implementing a trait now makes a type a component only if the
+  trait is a seam: something holds it, bounds by it, or takes or returns it.
+  The components are now `ScriptCompiler`, `IrInterpreter`, `Database`,
+  `ModuleCompiler`, `Engine`, `ReplApp`, `JitEngine`, which is the guide's
+  list; the IR types are data. synth4 is unchanged.
+- The title was "bcts architecture": the shortest crate name. Now it is the
+  crate most others are named after.
+- `#[salsa::tracked]` functions were not nodes at all (168 tracked items):
+  rustdoc gives an item an attribute macro rewrote the attribute's span
+  alone, which does not contain the name. The matcher now looks up to
+  `ATTRIBUTE_SLACK` lines below the span, and the item's extent comes from
+  `syn` (`facts::fn_ends`) when its definition lies below its span, so the
+  calls and references in query bodies count.
+- The parallel compile was missing. Parallel iterator combinators
+  (`for_each`, `map`, ...) and `rayon::join`/`scope` now start contexts,
+  and a closure parameter bounded `Fn + Sync`, as `warm` takes, marks a
+  workspace spawner, as `Fn + Send` did.
+- A workspace spawner's every argument was taken to run in the new context;
+  `warm(db, mode, items, query)` runs `items` in the caller. Spawners now
+  record which parameters are the sent closures (`exec::Spawner`).
+- Eleven `warm` call sites made eleven lanes. Callbacks run by one
+  workspace function now share a lane ("12 callbacks via warm"), and a
+  lane whose contexts own no nodes shows their entry points
+  (`Context::entry_nodes`), since `warm` runs what the sequential compile
+  runs too.
+- The lifecycle table listed traits only the caller calls (`Fs`,
+  `TokenStream`). A trait needs more than one calling context now.
+- `--diff-from` did not report a key type changing the context it belongs
+  to when the set it runs in stayed the same. It does now.
+
+Still wrong, not fixed:
+
+- The REPL worker runs the same engine the CLI's caller runs, so the IR
+  types' home is the worker thread, and every lifecycle row has the same
+  dots in both columns. The home rule ignores the caller's direct calls on
+  purpose (synth4's control thread constructs what the audio thread runs);
+  making the caller's direct calls count empties synth4's audio lane, and
+  the share of a context's reach the caller also reaches is 1.0 for both
+  the datalove worker and the synth4 audio thread, so it cannot tell them
+  apart. An `rmx-arch.toml` can name the contexts but not move homes.
+- The compiler pipeline is a chain of functions (`parse_phase` to
+  `lower_module_graph_with_evaluator`), which no view shows; the call spine
+  would.
+- `TokenStreamExt` shows as an adapter of `TokenStream`: it is an extension
+  trait with a blanket impl, which is the adapter pattern's shape.
+- The system map's bottom layer is wider than the canvas at the default
+  zoom.
+- Test-harness parallelism (`ExampleTestRunner` in `datalove-exampletest`)
+  shows as a context; it is a library crate, so nothing marks it as tests.

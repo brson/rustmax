@@ -43,6 +43,8 @@ pub struct Target {
     pub name: String,
     pub kind: Vec<String>,
     pub src_path: PathBuf,
+    #[serde(rename = "required-features", default)]
+    pub required_features: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub use exec::{Channel, ChannelKind, Context, ContextKind, Exec, Lifecycle};
+pub use exec::{Channel, ChannelKind, Context, ContextKind, Exec, Lifecycle, LifecycleMethod};
 pub use diff::diff;
 pub use markdown::markdown;
 pub use report::report;

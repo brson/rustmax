@@ -457,9 +457,17 @@ pub(super) struct Page<'a> {
     pub items: &'a Value,
 }
 
-/// The workspace's name, for titles: its shortest crate name.
+/// The workspace's name, for titles: the crate the others are named after.
 pub(super) fn workspace_title(arch: &Arch) -> &str {
-    arch.crates.iter().map(|c| c.name.as_str()).min_by_key(|n| n.len()).unwrap_or("workspace")
+    let names: Vec<&str> = arch.crates.iter().map(|c| c.name.as_str()).collect();
+    let prefixes = |name: &str| {
+        names.iter().filter(|n| n.strip_prefix(name).is_some_and(|rest| rest.starts_with(['-', '_']))).count()
+    };
+    names
+        .iter()
+        .copied()
+        .max_by_key(|n| (prefixes(n), std::cmp::Reverse(n.len())))
+        .unwrap_or("workspace")
 }
 
 /// A complete page around a view: header with navigation, canvas, side panel, footer, and script.

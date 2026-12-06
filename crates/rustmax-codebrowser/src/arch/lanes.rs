@@ -2,7 +2,7 @@
 //! and the channels between them, with the trait lifecycles beneath.
 
 use super::view::{self, Page, PageKind};
-use super::{Arch, ChannelKind, ContextKind, Lifecycle, NodeId, Role};
+use super::{Arch, ChannelKind, ContextKind, Lifecycle, LifecycleMethod, NodeId, Role};
 use crate::highlight::escape;
 use rmx::prelude::*;
 use rmx::serde_json::{Value, json};
@@ -32,8 +32,10 @@ const SUBTITLE_CHAR: f64 = 6.1;
 const LABEL_CHAR: f64 = 6.6;
 
 struct Lane {
-    /// The context, or none for the lane of nodes several contexts run.
-    context: Option<u32>,
+    /// The contexts, or none for the lane of nodes several contexts run.
+    ///
+    /// Callbacks one workspace function runs share a lane, like the jobs a pool runs.
+    contexts: Vec<u32>,
     nodes: Vec<NodeId>,
 }
 
@@ -90,20 +92,34 @@ fn select(arch: &Arch) -> Lanes {
             taken[c as usize] += 1;
         }
     }
-    let mut shown_contexts: Vec<u32> = (1..exec.contexts.len() as u32).filter(|c| exec.contexts[*c as usize].reach > 0).collect();
-    shown_contexts.sort_by(|a, b| {
-        let (a, b) = (*a as usize, *b as usize);
-        crossings[b].cmp(&crossings[a]).then(weight[b].total_cmp(&weight[a]))
-    });
-    shown_contexts.insert(0, 0);
-    shown_contexts.truncate(MAX_LANES);
-    let mut lanes: Vec<Lane> = shown_contexts.iter().map(|c| Lane { context: Some(*c), nodes: Vec::new() }).collect();
-    lanes.push(Lane { context: None, nodes: Vec::new() });
+    // Callbacks are grouped by the function that runs them; other contexts stand alone.
+    let mut groups: Vec<Vec<u32>> = Vec::new();
+    let mut by_spawner: HashMap<&str, usize> = HashMap::new();
+    for c in (1..exec.contexts.len() as u32).filter(|c| exec.contexts[*c as usize].reach > 0) {
+        let ctx = &exec.contexts[c as usize];
+        match (ctx.kind, ctx.via.as_deref()) {
+            (ContextKind::Callback, Some(via)) => match by_spawner.get(via) {
+                Some(g) => groups[*g].push(c),
+                None => {
+                    by_spawner.insert(via, groups.len());
+                    groups.push(vec![c]);
+                }
+            },
+            _ => groups.push(vec![c]),
+        }
+    }
+    let sum = |values: &[f64], group: &[u32]| group.iter().map(|c| values[*c as usize]).sum::<f64>();
+    let crossings: Vec<f64> = crossings.iter().map(|n| *n as f64).collect();
+    groups.sort_by(|a, b| sum(&crossings, b).total_cmp(&sum(&crossings, a)).then(sum(&weight, b).total_cmp(&sum(&weight, a))));
+    groups.insert(0, vec![0]);
+    groups.truncate(MAX_LANES);
+    let mut lanes: Vec<Lane> = groups.iter().map(|g| Lane { contexts: g.clone(), nodes: Vec::new() }).collect();
+    lanes.push(Lane { contexts: Vec::new(), nodes: Vec::new() });
     let shared_lane = lanes.len() - 1;
     let lane_of = |id: NodeId| -> Option<usize> {
         let node = &arch.nodes[id as usize];
         match node.context {
-            Some(c) => shown_contexts.iter().position(|s| *s == c),
+            Some(c) => groups.iter().position(|g| g.contains(&c)),
             None if node.contexts.len() > 1 => Some(shared_lane),
             None => None,
         }
@@ -171,6 +187,17 @@ fn select(arch: &Arch) -> Lanes {
         let shared = lanes.pop().expect("the shared lane is last");
         lanes.insert(beside + 1, shared);
     }
+    // A lane whose contexts run nothing of their own, like jobs running code the caller runs too,
+    // shows where they start.
+    let mut placed: BTreeSet<NodeId> = lanes.iter().flat_map(|l| l.nodes.iter().copied()).collect();
+    for lane in lanes.iter_mut().filter(|l| l.nodes.is_empty()) {
+        let entries = lane.contexts.iter().flat_map(|c| &exec.contexts[*c as usize].entry_nodes);
+        for id in entries {
+            if lane.nodes.len() < LANE_BUDGET && placed.insert(*id) {
+                lane.nodes.push(*id);
+            }
+        }
+    }
     lanes.retain(|l| !l.nodes.is_empty());
 
     // Channel ends first, ordered to face the ends they connect to in lanes to the left.
@@ -220,9 +247,24 @@ fn short_family(family: &str) -> &str {
 
 /// A lane's title and subtitle.
 fn lane_heading(arch: &Arch, lane: &Lane) -> (String, String) {
-    match lane.context {
-        None => ("shared".to_string(), "run by several contexts".to_string()),
-        Some(c) => {
+    match lane.contexts[..] {
+        [] => ("shared".to_string(), "run by several contexts".to_string()),
+        [first, ..] if lane.contexts.len() > 1 => {
+            let ctx = &arch.exec.contexts[first as usize];
+            let via = ctx.via.as_deref().unwrap_or("");
+            let starters: BTreeSet<&str> = lane
+                .contexts
+                .iter()
+                .filter_map(|c| arch.exec.contexts[*c as usize].spawner)
+                .map(|n| arch.nodes[n as usize].name.as_str())
+                .collect();
+            let from = match starters.len() {
+                1 => format!("from {}", starters.first().expect("one")),
+                n => format!("from {n} places"),
+            };
+            (format!("{} callbacks via {via}", lane.contexts.len()), from)
+        }
+        [c, ..] => {
             let ctx = &arch.exec.contexts[c as usize];
             match ctx.kind {
                 ContextKind::Caller => (ctx.name.clone(), "not started by the workspace".to_string()),
@@ -359,7 +401,7 @@ fn svg(arch: &Arch, lanes: &Lanes) -> String {
 
     for (l, lane) in lanes.lanes.iter().enumerate() {
         let (title, subtitle) = &headings[l];
-        let shared = if lane.context.is_none() { " lane-shared" } else { "" };
+        let shared = if lane.contexts.is_empty() { " lane-shared" } else { "" };
         write!(
             s,
             r#"<g class="lane{shared}" transform="translate({:.1} 0)"><rect width="{:.1}" height="{height:.1}" rx="6"/><text class="lt1" x="{LANE_PAD}" y="22">{}</text><text class="lt2" x="{LANE_PAD}" y="39">{}</text></g>"#,
@@ -436,17 +478,17 @@ fn svg(arch: &Arch, lanes: &Lanes) -> String {
 fn lifecycles(arch: &Arch, lanes: &Lanes) -> String {
     let shown: Vec<&Lifecycle> =
         arch.exec.lifecycles.iter().filter(|l| super::report::shows_lifecycle(arch, l)).take(MAX_LIFECYCLES).collect();
-    // A column for each lane's context that calls some method shown.
-    let columns: Vec<u32> = lanes
+    // A column for each lane whose contexts call some method shown.
+    let calls = |m: &LifecycleMethod, lane: &Lane| lane.contexts.iter().any(|c| m.contexts.contains(c));
+    let columns: Vec<&Lane> = lanes
         .lanes
         .iter()
-        .filter_map(|l| l.context)
-        .filter(|c| shown.iter().any(|l| l.methods.iter().any(|m| m.contexts.contains(c))))
+        .filter(|lane| shown.iter().any(|l| l.methods.iter().any(|m| calls(m, lane))))
         .collect();
     let mut s = String::new();
     s.push_str(r#"<section class="below"><h2>Trait lifecycles</h2><p class="note">Which contexts call each method, following calls from where each context starts, through trait methods to their implementations.</p><table class="life"><thead><tr><th>method</th>"#);
-    for c in &columns {
-        write!(s, "<th>{}</th>", escape(&arch.exec.contexts[*c as usize].name)).unwrap();
+    for lane in &columns {
+        write!(s, "<th>{}</th>", escape(&lane_heading(arch, lane).0)).unwrap();
     }
     s.push_str("</tr></thead><tbody>");
     for l in shown {
@@ -454,8 +496,8 @@ fn lifecycles(arch: &Arch, lanes: &Lanes) -> String {
         for m in &l.methods {
             let class = if m.receiver { "" } else { r#" class="assoc""# };
             write!(s, "<tr{class}><td>{}</td>", escape(&m.name)).unwrap();
-            for c in &columns {
-                let cell = if m.contexts.contains(c) { r#"<i class="dot" title="called"></i>"# } else { "" };
+            for lane in &columns {
+                let cell = if calls(m, lane) { r#"<i class="dot" title="called"></i>"# } else { "" };
                 write!(s, "<td>{cell}</td>").unwrap();
             }
             s.push_str("</tr>");

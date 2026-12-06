@@ -44,6 +44,12 @@ pub fn for_each_crate(metadata: &Metadata, mut f: impl FnMut(&Crate, bool) -> An
             } else {
                 continue;
             };
+            // A target needing features the default build lacks does not build without them.
+            let defaults = package.features.get("default");
+            if !target.required_features.iter().all(|f| defaults.is_some_and(|d| d.contains(f))) {
+                eprintln!("Skipping {} ({}), which needs features off by default", package.name, target.name);
+                continue;
+            }
             eprintln!("Running rustdoc on {} ({})...", package.name, target.name);
             let output = Command::new("cargo")
                 .arg(format!("+{}", rustmax_rustdoc::JSON_TOOLCHAIN))
@@ -105,6 +111,11 @@ fn apply(index: &mut Index, edits: Vec<Edit>) -> usize {
     count
 }
 
+/// How many lines below an item's span its definition may be.
+///
+/// Enough for the attributes under an attribute macro, which the span can leave out.
+const ATTRIBUTE_SLACK: u32 = 8;
+
 /// Lookups from rustdoc items to SCIP symbols.
 pub(crate) struct Matcher<'a> {
     index: &'a Index,
@@ -160,9 +171,11 @@ impl<'a> Matcher<'a> {
             let (first, last) = (span.begin.0 as u32 - 1, span.end.0 as u32 - 1);
             let defs = self.defs_by_file.get(path.as_str())?;
             let start = defs.partition_point(|(line, _)| *line < first);
+            // An item an attribute macro rewrites, like a `#[salsa::tracked]` function,
+            // can have only the attribute for its span, with the definition just below.
             return defs[start..]
                 .iter()
-                .take_while(|(line, _)| *line <= last)
+                .take_while(|(line, _)| *line <= last + ATTRIBUTE_SLACK)
                 .map(|(_, sym)| *sym)
                 .find(|sym| self.index.symbols[*sym as usize].name == name);
         }

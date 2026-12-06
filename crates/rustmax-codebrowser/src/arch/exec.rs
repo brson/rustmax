@@ -32,9 +32,17 @@ pub(super) struct Facts {
     pub trait_methods: HashMap<SymId, TraitMethods>,
     /// Trait methods to the impl methods implementing them.
     pub dispatch: HashMap<SymId, Vec<SymId>>,
-    /// Workspace functions that take a `Send` closure, which they run in another context.
-    pub spawners: HashSet<SymId>,
+    /// Workspace functions that take a closure they run in another context.
+    pub spawners: HashMap<SymId, Spawner>,
     pub endpoints: Vec<Endpoint>,
+}
+
+/// A workspace function that runs closures it is given in another context.
+pub(super) struct Spawner {
+    /// The positions of the closures among its inputs, `self` included.
+    pub sent: Vec<usize>,
+    /// Whether its first input is `self`, which method syntax passes outside the parentheses.
+    pub receiver: bool,
 }
 
 /// A field or parameter holding one end of a channel.
@@ -75,6 +83,9 @@ pub struct Context {
     pub line: u32,
     /// The functions it calls first, as `Owner::name`.
     pub entries: Vec<String>,
+    /// The nodes of the functions it calls first: the functions, or the types whose methods they are.
+    #[serde(default)]
+    pub entry_nodes: Vec<NodeId>,
     /// The number of nodes whose code it runs.
     pub reach: u32,
 }
@@ -144,6 +155,9 @@ impl Exec {
     pub(super) fn renumber(&mut self, new_id: &[u32]) {
         for c in &mut self.contexts {
             c.spawner = c.spawner.map(|n| new_id[n as usize]);
+            for n in &mut c.entry_nodes {
+                *n = new_id[*n as usize];
+            }
         }
         for ch in &mut self.channels {
             ch.item_node = ch.item_node.map(|n| new_id[n as usize]);
@@ -169,7 +183,16 @@ fn external_spawn(path: &str) -> Option<ContextKind> {
         ("std", "spawn" | "spawn_scoped" | "spawn_unchecked") if path.starts_with("std::thread::") => {
             Some(ContextKind::Thread)
         }
-        ("rayon" | "rayon_core", "spawn" | "spawn_fifo" | "spawn_broadcast") => Some(ContextKind::Thread),
+        ("rayon" | "rayon_core", "spawn" | "spawn_fifo" | "spawn_broadcast" | "join" | "join_context" | "scope" | "scope_fifo") => {
+            Some(ContextKind::Thread)
+        }
+        // A parallel iterator runs the closures it is given on rayon's pool.
+        (
+            "rayon",
+            "for_each" | "for_each_with" | "for_each_init" | "try_for_each" | "try_for_each_with" | "try_for_each_init"
+            | "map" | "map_with" | "map_init" | "flat_map" | "flat_map_iter" | "filter" | "filter_map" | "fold" | "reduce"
+            | "try_fold" | "try_reduce" | "any" | "all" | "find_any" | "find_first" | "find_map_any" | "inspect",
+        ) if path.contains("ParallelIterator::") => Some(ContextKind::Thread),
         (
             "tokio" | "async_std" | "smol" | "futures_util" | "futures_executor" | "futures_task",
             "spawn" | "spawn_local" | "spawn_blocking" | "spawn_obj" | "spawn_local_obj",
@@ -262,7 +285,7 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
         for occ in doc.occurrences.iter().filter(|o| !o.is_def) {
             let Target::Global(sym) = occ.target else { continue };
             let symbol = &index.symbols[sym as usize];
-            let kind = if facts.spawners.contains(&sym) {
+            let kind = if facts.spawners.contains_key(&sym) {
                 Some(ContextKind::Callback)
             } else if symbol.is_local_to_workspace() {
                 None
@@ -296,10 +319,20 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
             let Some(caller) = fn_at(path, line) else { continue };
             // A spawner's own body hands its closure on to whatever really runs it:
             // that is how its contexts start, not another context.
-            if facts.spawners.contains(&caller) || implements.get(&caller).is_some_and(|t| facts.spawners.contains(t)) {
+            if facts.spawners.contains_key(&caller)
+                || implements.get(&caller).is_some_and(|t| facts.spawners.contains_key(t))
+            {
                 continue;
             }
-            let args = if kind == ContextKind::Process { Vec::new() } else { call.args.clone() };
+            let args = match (kind, facts.spawners.get(&via)) {
+                (ContextKind::Process, _) => Vec::new(),
+                // Only the closures a workspace spawner sends run elsewhere; its other arguments run here.
+                (_, Some(spawner)) => {
+                    let skip = usize::from(spawner.receiver && call.method);
+                    spawner.sent.iter().filter_map(|i| i.checked_sub(skip)).filter_map(|i| call.args.get(i).copied()).collect()
+                }
+                (_, None) => call.args.clone(),
+            };
             sites.push(Site { kind, via, file: path.to_string(), line, caller, args });
         }
     }
@@ -352,6 +385,7 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
         file: None,
         line: 0,
         entries: Vec::new(),
+        entry_nodes: Vec::new(),
         reach: 0,
     }];
     let mut roots: Vec<Vec<SymId>> = vec![Vec::new()];
@@ -362,6 +396,7 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
             continue;
         }
         let entries: Vec<String> = entry_fns.iter().map(|f| short_path(index, *f)).collect();
+        let entry_nodes: BTreeSet<NodeId> = entry_fns.iter().filter_map(|f| resolve(*f)).collect();
         let via = short_path(index, site.via);
         let spawner = resolve(site.caller);
         // A name from the overrides, by an entry or the function starting the context.
@@ -392,6 +427,7 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
             file: Some(site.file.clone()),
             line: site.line,
             entries,
+            entry_nodes: entry_nodes.into_iter().collect(),
             reach: 0,
         });
         roots.push(entry_fns);
@@ -511,6 +547,7 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
                     home[*h as usize] = Some(ctx as u32);
                     node_contexts[*h as usize] = BTreeSet::from([ctx as u32]);
                     context.entries.push(nodes[*h as usize].name.clone());
+                    context.entry_nodes.push(*h);
                     context.reach += 1;
                 }
             }
@@ -619,10 +656,11 @@ fn short_path(index: &Index, sym: SymId) -> String {
 }
 
 /// A call in a source file: where its arguments are,
-/// and whether the first is a string literal.
+/// whether the first is a string literal, and whether it is in method syntax.
 struct Call {
     args: Vec<Range>,
     literal_first: bool,
+    method: bool,
 }
 
 /// The calls in a file, keyed by the position of the called function's or method's name.
@@ -648,12 +686,12 @@ impl CallVisitor<'_> {
         (line, byte as u32)
     }
 
-    fn record<'a>(&mut self, name: proc_macro2::Span, args: impl Iterator<Item = &'a syn::Expr>) {
+    fn record<'a>(&mut self, name: proc_macro2::Span, args: impl Iterator<Item = &'a syn::Expr>, method: bool) {
         let args: Vec<&syn::Expr> = args.collect();
         let literal_first =
             matches!(args.first(), Some(syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(_), .. })));
         let args = args.iter().map(|a| (self.pos(a.span().start()), self.pos(a.span().end()))).collect();
-        self.calls.insert(self.pos(name.start()), Call { args, literal_first });
+        self.calls.insert(self.pos(name.start()), Call { args, literal_first, method });
     }
 }
 
@@ -662,13 +700,13 @@ impl<'ast> Visit<'ast> for CallVisitor<'_> {
         if let syn::Expr::Path(p) = &*call.func
             && let Some(last) = p.path.segments.last()
         {
-            self.record(last.ident.span(), call.args.iter());
+            self.record(last.ident.span(), call.args.iter(), false);
         }
         syn::visit::visit_expr_call(self, call);
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        self.record(call.method.span(), call.args.iter());
+        self.record(call.method.span(), call.args.iter(), true);
         syn::visit::visit_expr_method_call(self, call);
     }
 }
@@ -716,6 +754,9 @@ mod tests {
         assert_eq!(external_spawn("std::thread::builder::Builder::spawn"), Some(ContextKind::Thread));
         assert_eq!(external_spawn("tokio::task::spawn::spawn"), Some(ContextKind::Task));
         assert_eq!(external_spawn("std::process::Command::new"), Some(ContextKind::Process));
+        assert_eq!(external_spawn("rayon::iter::ParallelIterator::for_each"), Some(ContextKind::Thread));
+        assert_eq!(external_spawn("rayon_core::join::join"), Some(ContextKind::Thread));
+        assert_eq!(external_spawn("core::iter::traits::iterator::Iterator::for_each"), None);
         assert_eq!(external_spawn("std::process::Command::spawn"), None);
         assert_eq!(external_spawn("std::vec::Vec::new"), None);
         assert!(maps_memory("nix::sys::mman::mmap"));

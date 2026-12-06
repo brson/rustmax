@@ -122,6 +122,10 @@ pub fn rank(arch: &mut Arch) {
 }
 
 /// Classify nodes, finding components by fixpoint: a type that holds a component is one.
+///
+/// Implementing a trait makes a type a component only if the trait is a seam:
+/// something is written against it, as a bound, in a signature, or held as `dyn`.
+/// An extension trait, which only adds methods to a type, is not.
 fn assign_roles(arch: &mut Arch) {
     for node in &mut arch.nodes {
         node.role = match node.kind {
@@ -130,9 +134,15 @@ fn assign_roles(arch: &mut Arch) {
             _ => Role::Data,
         };
     }
+    let mut seam = vec![false; arch.nodes.len()];
+    for e in &arch.edges {
+        if matches!(e.kind, EdgeKind::Bound | EdgeKind::Signature | EdgeKind::Owns | EdgeKind::Shares) {
+            seam[e.to as usize] = true;
+        }
+    }
     let behavioral = |arch: &Arch, id: u32| {
         let n = &arch.nodes[id as usize];
-        (n.role == Role::Trait && !n.copy) || n.role == Role::Component
+        (n.role == Role::Trait && !n.copy && seam[id as usize]) || n.role == Role::Component
     };
     loop {
         let mut changed = false;

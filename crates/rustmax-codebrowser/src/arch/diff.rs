@@ -244,6 +244,19 @@ fn execution(old: &Arch, new: &Arch, budget: Budget) -> Vec<String> {
         if !removed.is_empty() {
             lines.push(format!("`{}` no longer runs in {}", node.name, removed.join(", ")));
         }
+        // The context a type belongs to can change while the ones it runs in do not.
+        let home = |a: &Arch, id: NodeId| a.nodes[id as usize].context.map(|c| kept(a, &[c]));
+        let (old_home, new_home) = (home(old, old_id), home(new, id));
+        let gone = |h: &Option<BTreeSet<String>>| h.as_ref().is_some_and(|k| k.is_empty());
+        if old_home != new_home && !gone(&old_home) && !gone(&new_home) {
+            let one = |h: Option<BTreeSet<String>>| h.and_then(|k| k.into_iter().next()).map(|key| name(&key));
+            lines.push(match (one(old_home), one(new_home)) {
+                (Some(from), Some(to)) => format!("`{}` moved from {from} to {to}", node.name),
+                (Some(from), None) => format!("`{}` no longer belongs to {from} alone", node.name),
+                (None, Some(to)) => format!("`{}` now belongs to {to} alone", node.name),
+                (None, None) => unreachable!("the homes differ"),
+            });
+        }
     }
 
     let channels = |a: &Arch| -> BTreeSet<String> {
@@ -380,6 +393,7 @@ mod tests {
             file: None,
             line: 0,
             entries: Vec::new(),
+            entry_nodes: Vec::new(),
             reach: 1,
         };
         let with = |name: &str| {

@@ -1,7 +1,7 @@
 //! A plain-text report of the ranked architecture.
 
 use super::{Arch, ChannelKind, EdgeKind, Lifecycle, Node, NodeKind, Role};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 /// Render the `top` highest-ranked nodes of each role, each crate's leading nodes, and the trait families.
@@ -165,10 +165,14 @@ fn execution(arch: &Arch, top: usize, w: &mut String) {
     }
 }
 
-/// Whether a trait's lifecycle says something: it is an extension point, not a numeric abstraction.
+/// Whether a trait's lifecycle says something.
+///
+/// The trait is an extension point, not a numeric abstraction,
+/// and more than one context calls it.
 pub(super) fn shows_lifecycle(arch: &Arch, l: &Lifecycle) -> bool {
     let tr = &arch.nodes[l.trait_ as usize];
-    tr.role == Role::Trait && !tr.copy && tr.metrics.impls > 0
+    let callers: BTreeSet<u32> = l.methods.iter().flat_map(|m| m.contexts.iter().copied()).collect();
+    tr.role == Role::Trait && !tr.copy && tr.metrics.impls > 0 && callers.len() > 1
 }
 
 /// The names of the up to six highest-ranked nodes, other than values, that `id` relates to by `kinds`.
