@@ -146,6 +146,11 @@ impl<'a> Matcher<'a> {
         self.index.documents.contains_key(&path).then(|| Location { path, line: span.begin.0 as u32 - 1 })
     }
 
+    /// The workspace symbol with a display path, like `krate::Trait::method`.
+    pub(crate) fn by_path(&self, path: &str) -> Option<SymId> {
+        self.by_path.get(path).copied()
+    }
+
     /// The SCIP symbol for a rustdoc item.
     pub(crate) fn symbol(&self, id: &Id) -> Option<SymId> {
         if let Some(item) = self.krate.index.get(id) {

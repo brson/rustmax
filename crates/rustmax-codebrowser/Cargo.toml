@@ -28,6 +28,13 @@ serde.features = ["derive"]
 scip.version = "0.10"
 protobuf.version = "3"
 
+syn.version = "3"
+syn.default-features = false
+syn.features = ["full", "parsing", "printing", "visit"]
+proc-macro2.version = "1"
+proc-macro2.default-features = false
+proc-macro2.features = ["span-locations"]
+
 syntect.version = "5.3"
 syntect.default-features = false
 syntect.features = ["default-syntaxes", "default-themes", "html", "regex-onig"]

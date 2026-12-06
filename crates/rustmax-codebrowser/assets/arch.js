@@ -43,6 +43,7 @@
     panel.append(meta);
     if (item.summary) panel.append(el("p", {}, item.summary));
     if (item.why) panel.append(el("div", { class: "why" }, `Ranked for: ${item.why}`));
+    if (item.runs && item.runs.length) panel.append(el("div", { class: "why" }, `Runs in: ${item.runs.join(", ")}`));
     for (const group of item.groups) {
       panel.append(el("h3", {}, `${group.title} (${group.total})`));
       const ul = el("ul");

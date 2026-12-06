@@ -340,55 +340,7 @@ fn panel_data(arch: &Arch, map: &Map, source_base: Option<&str>) -> Value {
         .items
         .iter()
         .map(|item| match item {
-            Item::Node(id) => {
-                let node = &arch.nodes[*id as usize];
-                let mut groups: Vec<Value> = Vec::new();
-                let outgoing = [
-                    (EdgeKind::Implements, "implements"),
-                    (EdgeKind::Adapts, "adapts to"),
-                    (EdgeKind::Owns, "holds"),
-                    (EdgeKind::Shares, "shares"),
-                    (EdgeKind::Bound, "bounded by"),
-                    (EdgeKind::Uses, "uses"),
-                ];
-                let incoming = [
-                    (EdgeKind::Implements, "implemented by"),
-                    (EdgeKind::Adapts, "adapted from"),
-                    (EdgeKind::Owns, "held by"),
-                    (EdgeKind::Shares, "shared by"),
-                    (EdgeKind::Bound, "bounds"),
-                    (EdgeKind::Uses, "used by"),
-                ];
-                for (dir_out, list) in [(true, &outgoing), (false, &incoming)] {
-                    for (kind, title) in list.iter() {
-                        let mut related: Vec<(u32, NodeId)> = arch
-                            .edges
-                            .iter()
-                            .filter(|e| e.kind == *kind && if dir_out { e.from == *id } else { e.to == *id })
-                            .map(|e| (e.count, if dir_out { e.to } else { e.from }))
-                            .collect();
-                        if related.is_empty() {
-                            continue;
-                        }
-                        // Most referenced first for uses, otherwise by rank.
-                        related.sort_by_key(|(count, other)| (std::cmp::Reverse(*count), *other));
-                        let total = related.len();
-                        let links: Vec<Value> = related.iter().take(16).map(|(_, other)| link(*other)).collect();
-                        groups.push(json!({ "title": title, "total": total, "links": links }));
-                    }
-                }
-                json!({
-                    "name": node.name,
-                    "path": node.path,
-                    "role": role_name(node.role),
-                    "crate": node.krate,
-                    "summary": node.summary,
-                    "href": href(*id),
-                    "loc": format!("{}:{}", node.file, node.line + 1),
-                    "why": super::report::reasons(node),
-                    "groups": groups,
-                })
-            }
+            Item::Node(id) => node_panel(arch, *id, &link, &href),
             Item::Family { of, members } => {
                 let mut by_dir: BTreeMap<String, Vec<Value>> = BTreeMap::new();
                 for m in members {
@@ -411,12 +363,137 @@ fn panel_data(arch: &Arch, map: &Map, source_base: Option<&str>) -> Value {
     json!(items)
 }
 
-fn page(arch: &Arch, map: &Map, source_base: Option<&str>) -> String {
-    let data = serde_json::to_string(&panel_data(arch, map, source_base)).expect("JSON values serialize");
+/// What the side panel shows for a node: its summary, why it ranked, where it runs, and its relations.
+///
+/// `link` renders a related node for the panel script, and `href` gives a node's source link.
+pub(super) fn node_panel(
+    arch: &Arch,
+    id: NodeId,
+    link: &dyn Fn(NodeId) -> Value,
+    href: &dyn Fn(NodeId) -> Option<String>,
+) -> Value {
+    let node = &arch.nodes[id as usize];
+    let mut groups: Vec<Value> = Vec::new();
+    let outgoing = [
+        (EdgeKind::Implements, "implements"),
+        (EdgeKind::Adapts, "adapts to"),
+        (EdgeKind::Owns, "holds"),
+        (EdgeKind::Shares, "shares"),
+        (EdgeKind::Bound, "bounded by"),
+        (EdgeKind::Uses, "uses"),
+    ];
+    let incoming = [
+        (EdgeKind::Implements, "implemented by"),
+        (EdgeKind::Adapts, "adapted from"),
+        (EdgeKind::Owns, "held by"),
+        (EdgeKind::Shares, "shared by"),
+        (EdgeKind::Bound, "bounds"),
+        (EdgeKind::Uses, "used by"),
+    ];
+    for (dir_out, list) in [(true, &outgoing), (false, &incoming)] {
+        for (kind, title) in list.iter() {
+            let mut related: Vec<(u32, NodeId)> = arch
+                .edges
+                .iter()
+                .filter(|e| e.kind == *kind && if dir_out { e.from == id } else { e.to == id })
+                .map(|e| (e.count, if dir_out { e.to } else { e.from }))
+                .collect();
+            if related.is_empty() {
+                continue;
+            }
+            // Most referenced first for uses, otherwise by rank.
+            related.sort_by_key(|(count, other)| (std::cmp::Reverse(*count), *other));
+            let total = related.len();
+            let links: Vec<Value> = related.iter().take(16).map(|(_, other)| link(*other)).collect();
+            groups.push(json!({ "title": title, "total": total, "links": links }));
+        }
+    }
+    let runs: Vec<&str> = node.contexts.iter().map(|c| arch.exec.contexts[*c as usize].name.as_str()).collect();
+    json!({
+        "name": node.name,
+        "path": node.path,
+        "role": role_name(node.role),
+        "crate": node.krate,
+        "summary": node.summary,
+        "href": href(id),
+        "loc": format!("{}:{}", node.file, node.line + 1),
+        "why": super::report::reasons(node),
+        "runs": runs,
+        "groups": groups,
+    })
+}
+
+/// Which page a header links from.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum PageKind {
+    Concepts,
+    Execution,
+}
+
+/// The parts of a page that differ between views.
+pub(super) struct Page<'a> {
+    pub kind: PageKind,
+    pub controls: &'a str,
+    pub canvas: &'a str,
+    pub footer: &'a str,
+    pub hint: &'a str,
+    /// Panel data, one entry per box.
+    pub items: &'a Value,
+}
+
+/// The workspace's name, for titles: its shortest crate name.
+pub(super) fn workspace_title(arch: &Arch) -> &str {
+    arch.crates.iter().map(|c| c.name.as_str()).min_by_key(|n| n.len()).unwrap_or("workspace")
+}
+
+/// A complete page around a view: header with navigation, canvas, side panel, footer, and script.
+pub(super) fn shell(arch: &Arch, page: Page) -> String {
+    let data = serde_json::to_string(page.items).expect("JSON values serialize");
     // Keep `</script>` in strings from ending the script element.
     let data = data.replace("</", "<\\/");
-    let title = arch.crates.iter().map(|c| c.name.as_str()).min_by_key(|n| n.len()).unwrap_or("workspace");
+    let title = escape(workspace_title(arch));
+    let (view, nav) = match page.kind {
+        PageKind::Concepts => ("concept map", r#"<b>concepts</b> <a href="exec.html">execution</a>"#),
+        PageKind::Execution => ("execution", r#"<a href="index.html">concepts</a> <b>execution</b>"#),
+    };
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} {view}</title>
+<style>{CSS}</style>
+</head>
+<body>
+<header>
+  <h1>{title} <span>{view}</span></h1>
+  <nav>{nav}</nav>
+  <div class="controls">
+    {controls}
+    <span class="zoom"><button data-zoom="out" title="Zoom out">-</button><button data-zoom="fit" title="Fit to width">fit</button><button data-zoom="in" title="Zoom in">+</button></span>
+  </div>
+</header>
+<main>
+  <div id="canvas">{canvas}</div>
+  <aside id="panel"><p class="hint">{hint}</p></aside>
+</main>
+<footer>
+{footer}
+</footer>
+<script>const ITEMS = {data};</script>
+<script>{JS}</script>
+</body>
+</html>
+"#,
+        controls = page.controls,
+        canvas = page.canvas,
+        footer = page.footer,
+        hint = page.hint,
+    )
+}
 
+fn page(arch: &Arch, map: &Map, source_base: Option<&str>) -> String {
     let mut table = String::new();
     for node in arch.nodes.iter().filter(|n| matches!(n.role, Role::Trait | Role::Component | Role::Data)).take(150) {
         let name = match source_base {
@@ -437,36 +514,15 @@ fn page(arch: &Arch, map: &Map, source_base: Option<&str>) -> String {
         )
         .unwrap();
     }
-
-    format!(
-        r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} concept map</title>
-<style>{CSS}</style>
-</head>
-<body>
-<header>
-  <h1>{title} <span>concept map</span></h1>
-  <div class="controls">
-    <label><input type="checkbox" data-kind="implements" checked> implements</label>
+    let controls = r#"<label><input type="checkbox" data-kind="implements" checked> implements</label>
     <label><input type="checkbox" data-kind="adapts" checked> adapts</label>
     <label><input type="checkbox" data-kind="owns" checked> owns</label>
     <label><input type="checkbox" data-kind="shares" checked> shares</label>
     <label><input type="checkbox" data-kind="bound" checked> supertrait</label>
     <label><input type="checkbox" data-kind="signature" checked> in signature</label>
-    <label><input type="checkbox" data-kind="uses"> uses</label>
-    <span class="zoom"><button data-zoom="out" title="Zoom out">-</button><button data-zoom="fit" title="Fit to width">fit</button><button data-zoom="in" title="Zoom in">+</button></span>
-  </div>
-</header>
-<main>
-  <div id="canvas">{svg}</div>
-  <aside id="panel"><p class="hint">Select a box to see what it is and how it relates to the rest.</p></aside>
-</main>
-<footer>
-  <div class="legend">
+    <label><input type="checkbox" data-kind="uses"> uses</label>"#;
+    let footer = format!(
+        r#"  <div class="legend">
     <span class="key"><i class="sw r-trait"></i>trait</span>
     <span class="key"><i class="sw r-component"></i>component: implements or holds behavior</span>
     <span class="key"><i class="sw r-data"></i>data</span>
@@ -483,15 +539,18 @@ fn page(arch: &Arch, map: &Map, source_base: Option<&str>) -> String {
       <thead><tr><th>name</th><th>role</th><th>crate</th><th class="num">score</th><th>why</th></tr></thead>
       <tbody>{table}</tbody>
     </table>
-  </details>
-</footer>
-<script>const ITEMS = {data};</script>
-<script>{JS}</script>
-</body>
-</html>
-"#,
-        title = escape(title),
-        svg = svg(arch, map),
+  </details>"#
+    );
+    shell(
+        arch,
+        Page {
+            kind: PageKind::Concepts,
+            controls,
+            canvas: &svg(arch, map),
+            footer: &footer,
+            hint: "Select a box to see what it is and how it relates to the rest.",
+            items: &panel_data(arch, map, source_base),
+        },
     )
 }
 
@@ -516,6 +575,8 @@ mod tests {
             role,
             score: 0.0,
             metrics: Metrics::default(),
+            contexts: Vec::new(),
+            context: None,
         }
     }
 
@@ -544,6 +605,7 @@ mod tests {
                 edge(5, 3, EdgeKind::Implements),
                 edge(6, 3, EdgeKind::Implements),
             ],
+            exec: Default::default(),
         }
     }
 

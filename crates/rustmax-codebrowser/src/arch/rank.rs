@@ -101,6 +101,7 @@ pub fn rank(arch: &mut Arch) {
         e.to = new_id[e.to as usize];
     }
     arch.edges.sort_by_key(|e| (e.from, e.to, e.kind));
+    arch.exec.renumber(&new_id);
 }
 
 /// Classify nodes, finding components by fixpoint: a type that holds a component is one.
@@ -236,6 +237,8 @@ mod tests {
             role: Role::Data,
             score: 0.0,
             metrics: Metrics::default(),
+            contexts: Vec::new(),
+            context: None,
         }
     }
 
@@ -265,6 +268,7 @@ mod tests {
                 edge(4, 1, EdgeKind::Owns),
                 edge(5, 1, EdgeKind::Adapts),
             ],
+            exec: Default::default(),
         };
         rank(&mut arch);
         assert_eq!(arch.nodes[0].name, "Device");

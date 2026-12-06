@@ -9,11 +9,12 @@ crosses between threads, in what order things are called).
 The MVP target is `brson/synth4`: 28 crates, roughly 200k lines, written
 mostly by agents, with a hand-written `botdocs/design.md` to check against.
 
-Status: phases 1 (facts and ranking) and 2 (concept map) are implemented
-as `rustmax arch [WORKSPACE] [--scip INDEX] [-o DIR] [--report [N]]`, in
-`crates/rustmax-codebrowser/src/arch/`. It writes `index.html` (the
-concept map) and `arch.json` (the whole graph) to `target/rmxarch`, and
-with `--report` prints the ranked text report. Later phases are proposals.
+Status: phases 1 (facts and ranking), 2 (concept map) and 3 (execution
+view) are implemented as `rustmax arch [WORKSPACE] [--scip INDEX] [-o DIR]
+[--report [N]]`, in `crates/rustmax-codebrowser/src/arch/`. It writes
+`index.html` (the concept map), `exec.html` (the execution view) and
+`arch.json` (the whole graph) to `target/rmxarch`, and with `--report`
+prints the ranked text report. Later phases are proposals.
 
 
 ## Implementation notes
@@ -419,3 +420,77 @@ Still off:
 - The math-kernel components (`ControlMath`, `AudioMath`, `LibmMath`) and
   `RecyclingCache` take room the map could give to the device layer.
 - No crate grouping on the map; crates appear only in box subtitles.
+
+
+## Phase 3: how contexts and channels are found
+
+Implemented in `arch/exec.rs` (analysis) and `arch/lanes.rs` (page).
+
+- **Context starts.** A call to a known external spawner (`std::thread`
+  spawns, rayon, tokio/futures `spawn*`, cpal `build_*_stream`), or to a
+  workspace function with a type parameter bounded by `Fn*` and `Send`
+  (like `AudioBackend::start`). The call's arguments are the context's
+  body. Their spans come from parsing the file with `syn`, since neither
+  rustdoc nor SCIP records closure spans. Spawns in a spawner's own body
+  (the cpal closure inside `CpalBackend::start`) are its mechanism, not new
+  contexts, and are dropped, as are spawns outside any rustdoc item (tests)
+  and contexts whose arguments call no workspace function.
+- **Processes.** `std::process::Command::new` with an argument that is not a
+  string literal: a configured path is part of the system, a literal name
+  is a tool.
+- **Caller's context.** Roots are functions nothing in the workspace calls,
+  other than trait methods and their implementations.
+- **Propagation.** Calls are SCIP references from inside a function's
+  rustdoc span (or a context's argument range) to a workspace function.
+  Trait methods dispatch to every implementing method. Reach is tracked
+  both with and without passing through a trait method ("direct").
+- **Home context.** A node belongs to the one started context that reaches
+  it directly; else to the one context that reaches it at all; else it is
+  shared. The caller's context does not compete with started ones, since
+  it constructs much of what they run. Types without code of their own
+  inherit the home of the types owning them, if those agree.
+- **Channels.** Fields and parameters whose type's canonical path ends in
+  `Sender`, `Receiver`, `Producer`, `Consumer` (and sync/unbounded
+  variants), outside the workspace, with a non-generic item type. Ends
+  pair by family and item node. Shared memory: types whose code calls
+  `mmap`, `memfd_create`, `shm_open`, or `memmap2`; their holders share it.
+  Holders across shared memory from a process launcher, that nothing in
+  the workspace calls, are put in that process's context.
+- **Lifecycles.** For each trait, the contexts that call each method.
+  Traits with no `self` methods (math kernels) are left out.
+
+## Phase 3 results on synth4
+
+The view shows, unprompted:
+
+- caller: `EngineHandle`, `AudioDriverService`;
+- audio callback (`DriverCallback::process` via `AudioBackend::start`):
+  `RtParallelEngine`, `DriverCallback`, `render_inline`, `ProcessNode`;
+- rtrb queues `PreparedUpdate` and `DriverCommand`/`EventMessage` into the
+  callback, `GarbagePacket` and `DriverResponse` back;
+- the sandbox child process (started in `SandboxedDevice::spawn`), running
+  `SandboxRunner`, across `SharedRegion` shared memory from
+  `SandboxedDevice`;
+- lifecycles: `AudioDevice::prepare` and `reset` from the caller,
+  `process` from the callback (and the caller, for offline rendering).
+
+Also found: `render_inline` applies `EventMessage::Config` on the audio
+thread through `DeviceConfig::apply_to`, so concrete synths' `set_params`
+(and `Lfo`, `TubeStage`) are called directly from the callback.
+
+Misses and rough edges:
+
+- `ReadyPool`'s helper threads reach almost nothing: they find work
+  through runtime state, not calls.
+- mediadb starts its services through `Arc<dyn Fn>` launchers, so its
+  actors all land in the caller's context; its queues show up, but within
+  one lane they are not drawn.
+- No `SandboxRunner` binary exists in the workspace; the process's code is
+  inferred only from the shared memory.
+- The test helper `spawn_threaded` is a context like any other, and makes
+  most DSP "shared".
+- CLAP host callbacks (`ClapDevice::start_processing` and friends) are
+  called by the host, so they look like caller code.
+- One wire per channel is drawn, between its leading holders.
+- `syn` is now a dependency of the code browser, with `proc-macro2`'s
+  `span-locations` feature.

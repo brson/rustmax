@@ -51,6 +51,9 @@ header {
 }
 h1 { font-size: 18px; margin: 0; }
 h1 span { color: var(--ink-2); font-weight: normal; }
+nav { display: flex; gap: 12px; }
+nav b { font-weight: 600; }
+nav a { color: var(--ink-2); }
 .controls { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; color: var(--ink-2); }
 .controls label { cursor: pointer; }
 .zoom button {
@@ -124,6 +127,26 @@ a.focus { cursor: pointer; text-decoration: underline dotted; }
 #map.hide-bound .e-bound,
 #map.hide-uses .e-uses,
 #map.hide-signature .e-signature { display: none; }
+
+/* The execution view. */
+.lane rect { fill: var(--surface-2); stroke: var(--border); }
+.lane-shared rect { fill: none; stroke-dasharray: 5 4; }
+.lane .lt1 { fill: var(--ink); font-weight: 600; font-size: 13px; }
+.lane .lt2 { fill: var(--ink-2); font-size: 11px; }
+.sw.lane-key { background: var(--surface-2); border: 1px solid var(--border); }
+.e-queue { stroke: var(--ink); stroke-width: 2; }
+.e-shm { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 6 4; }
+.wire .wl-bg { fill: var(--surface); stroke: var(--border); stroke-width: 1; }
+.wire .wl { fill: var(--ink); stroke: none; font-size: 11px; }
+.below { margin-top: 18px; max-width: 980px; }
+.below h2 { font-size: 15px; margin: 0 0 2px; }
+.note { color: var(--ink-2); margin: 0 0 8px; }
+table.life td:not(:first-child), table.life th:not(:first-child) { text-align: center; }
+table.life tr.trait td { font-weight: 600; padding-top: 10px; }
+table.life tr.assoc td:first-child { color: var(--ink-3); }
+table.life td:first-child { padding-left: 14px; }
+table.life tr.trait td:first-child { padding-left: 0; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ink-2); }
 
 /* Focus: the selection and its neighbors stay, the rest fades. */
 #map.focus .n, #map.focus .e { opacity: 0.15; }

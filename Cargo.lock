@@ -3652,11 +3652,13 @@ dependencies = [
 name = "rustmax-codebrowser"
 version = "0.0.15"
 dependencies = [
+ "proc-macro2",
  "protobuf",
  "rustmax",
  "rustmax-rustdoc",
  "scip",
  "serde",
+ "syn 3.0.9",
  "syntect",
 ]
 

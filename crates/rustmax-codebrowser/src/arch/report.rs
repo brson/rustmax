@@ -1,6 +1,6 @@
 //! A plain-text report of the ranked architecture.
 
-use super::{Arch, EdgeKind, Node, NodeKind, Role};
+use super::{Arch, ChannelKind, EdgeKind, Lifecycle, Node, NodeKind, Role};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -53,6 +53,8 @@ pub fn report(arch: &Arch, top: usize) -> String {
         }
     }
 
+    execution(arch, top, w);
+
     writeln!(w, "\n# Trait families\n").unwrap();
     for (id, node) in arch.nodes.iter().enumerate().filter(|(_, n)| n.role == Role::Trait).take(top) {
         if node.metrics.impls == 0 {
@@ -84,6 +86,89 @@ pub fn report(arch: &Arch, top: usize) -> String {
         }
     }
     out
+}
+
+/// Contexts with the nodes that belong to them, channels, and trait lifecycles.
+fn execution(arch: &Arch, top: usize, w: &mut String) {
+    let exec = &arch.exec;
+    let ctx_name = |c: u32| exec.contexts[c as usize].name.as_str();
+    writeln!(w, "# Contexts\n").unwrap();
+    for (id, ctx) in exec.contexts.iter().enumerate() {
+        let started = match (&ctx.via, ctx.spawner) {
+            (Some(via), Some(spawner)) => format!(" via {via} in {}", arch.nodes[spawner as usize].name),
+            (Some(via), None) => format!(" via {via}"),
+            _ => String::new(),
+        };
+        writeln!(w, "{:?} {}{started}, reaches {}", ctx.kind, ctx.name, ctx.reach).unwrap();
+        if !ctx.entries.is_empty() {
+            writeln!(w, "    enters {}", ctx.entries.join(", ")).unwrap();
+        }
+        let members: Vec<&str> = arch
+            .nodes
+            .iter()
+            .filter(|n| n.context == Some(id as u32) && n.role != Role::Value)
+            .take(top)
+            .map(|n| n.name.as_str())
+            .collect();
+        if !members.is_empty() {
+            writeln!(w, "    runs {}", members.join(", ")).unwrap();
+        }
+    }
+    let shared: Vec<String> = arch
+        .nodes
+        .iter()
+        .filter(|n| n.context.is_none() && n.contexts.iter().filter(|c| **c != 0).count() > 1 && n.role != Role::Value)
+        .take(top)
+        .map(|n| {
+            let names: Vec<&str> = n.contexts.iter().map(|c| ctx_name(*c)).collect();
+            format!("{} ({})", n.name, names.join(", "))
+        })
+        .collect();
+    if !shared.is_empty() {
+        writeln!(w, "Shared by several:\n    {}", shared.join("\n    ")).unwrap();
+    }
+
+    writeln!(w, "\n# Channels\n").unwrap();
+    let side = |ids: &[u32]| -> String {
+        ids.iter()
+            .map(|id| {
+                let n = &arch.nodes[*id as usize];
+                match n.context {
+                    Some(c) => format!("{} [{}]", n.name, ctx_name(c)),
+                    None => format!("{} [?]", n.name),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    for ch in &exec.channels {
+        match ch.kind {
+            ChannelKind::Queue => {
+                writeln!(w, "{} {}: {} -> {}", ch.family, ch.item, side(&ch.senders), side(&ch.receivers)).unwrap()
+            }
+            ChannelKind::SharedMemory => writeln!(w, "shared memory {}: {}", ch.item, side(&ch.senders)).unwrap(),
+        }
+    }
+
+    writeln!(w, "\n# Lifecycles\n").unwrap();
+    let ranked: Vec<&Lifecycle> = {
+        let mut l: Vec<&Lifecycle> = exec.lifecycles.iter().filter(|l| shows_lifecycle(arch, l)).collect();
+        l.sort_by_key(|l| l.trait_);
+        l.into_iter().take(top).collect()
+    };
+    for l in ranked {
+        writeln!(w, "{}", arch.nodes[l.trait_ as usize].name).unwrap();
+        for m in &l.methods {
+            let names: Vec<&str> = m.contexts.iter().map(|c| ctx_name(*c)).collect();
+            writeln!(w, "    {:<24} {}", m.name, names.join(", ")).unwrap();
+        }
+    }
+}
+
+/// Whether a trait's lifecycle says something: it is an extension point, not a numeric abstraction.
+pub(super) fn shows_lifecycle(arch: &Arch, l: &Lifecycle) -> bool {
+    let tr = &arch.nodes[l.trait_ as usize];
+    tr.role == Role::Trait && !tr.copy && tr.metrics.impls > 0
 }
 
 /// The names of the up to six highest-ranked nodes, other than values, that `id` relates to by `kinds`.

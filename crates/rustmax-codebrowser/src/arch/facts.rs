@@ -6,6 +6,7 @@
 //! [`Builder::finish`] resolves symbols to nodes,
 //! mapping members (methods, fields, variants) to the item that owns them.
 
+use super::exec::{self, Endpoint};
 use super::{Arch, CrateInfo, Edge, EdgeKind, Node, NodeId, NodeKind, Role, first_sentence};
 use crate::index::{Index, SymId, Target};
 use crate::metadata::Metadata;
@@ -13,7 +14,7 @@ use crate::rustdoc::Matcher;
 use crate::summary::Owners;
 use rmx::prelude::*;
 use rustmax_rustdoc::rustdoc_types::{
-    Attribute, Crate, GenericArg, Path as RdPath, Struct, GenericArgs, GenericBound, GenericParamDefKind, Generics, Id, ItemEnum,
+    Attribute, Crate, Function, GenericArg, Path as RdPath, Struct, GenericArgs, GenericBound, GenericParamDefKind, Generics, Id, ItemEnum,
     StructKind, Type, VariantKind, Visibility, WherePredicate,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -40,6 +41,8 @@ pub struct Builder<'a> {
     value_traits: HashSet<SymId>,
     /// Number of fields of each struct, union, and enum, over all variants.
     field_counts: HashMap<SymId, u32>,
+    workspace_root: std::path::PathBuf,
+    exec: exec::Facts,
 }
 
 impl<'a> Builder<'a> {
@@ -63,6 +66,8 @@ impl<'a> Builder<'a> {
             copy_types: HashSet::new(),
             value_traits: HashSet::new(),
             field_counts: HashMap::new(),
+            workspace_root: metadata.workspace_root.clone(),
+            exec: default(),
         })
     }
 
@@ -72,7 +77,7 @@ impl<'a> Builder<'a> {
         x.run();
     }
 
-    pub fn finish(mut self, target_directory: std::path::PathBuf) -> Arch {
+    pub fn finish(mut self, target_directory: std::path::PathBuf) -> AnyResult<Arch> {
         let resolve = |sym: SymId| -> Option<NodeId> {
             let owner = self.member_owner.get(&sym).copied().unwrap_or(sym);
             self.by_sym.get(&owner).copied()
@@ -117,13 +122,26 @@ impl<'a> Builder<'a> {
         let mut edges: Vec<Edge> =
             edges.into_iter().map(|((from, to, kind), count)| Edge { from, to, kind, count }).collect();
         edges.sort_by_key(|e| (e.from, e.to, e.kind));
+
+        let exec::Built { exec, node_contexts, homes } = exec::build(exec::Input {
+            facts: std::mem::take(&mut self.exec),
+            index: self.index,
+            workspace_root: &self.workspace_root,
+            nodes: &self.nodes,
+            edges: &edges,
+            resolve: &resolve,
+        })?;
+        for ((node, contexts), home) in self.nodes.iter_mut().zip(node_contexts).zip(homes) {
+            node.contexts = contexts;
+            node.context = home;
+        }
         let crates = self.crates.into_iter().map(|(name, (summary, _))| CrateInfo { name, summary }).collect();
-        Arch { target_directory, crates, nodes: self.nodes, edges }
+        Ok(Arch { target_directory, crates, nodes: self.nodes, edges, exec })
     }
 }
 
 /// For each line of a file, the owner of the innermost span covering it.
-fn paint_lines(spans: &[(u32, u32, SymId)]) -> Vec<Option<SymId>> {
+pub(super) fn paint_lines(spans: &[(u32, u32, SymId)]) -> Vec<Option<SymId>> {
     let Some(last) = spans.iter().map(|s| s.1).max() else { return Vec::new() };
     let mut lines = vec![None; last as usize + 1];
     let mut sorted: Vec<_> = spans.to_vec();
@@ -172,6 +190,11 @@ impl Extractor<'_, '_, '_> {
             if self.m.location(id).is_none() {
                 continue;
             }
+            if let ItemEnum::Function(f) = &item.inner
+                && let Some(sym) = self.m.symbol(id)
+            {
+                self.function(id, sym, f);
+            }
             let kind = match &item.inner {
                 ItemEnum::Struct(_) => NodeKind::Struct,
                 ItemEnum::Enum(_) => NodeKind::Enum,
@@ -215,6 +238,8 @@ impl Extractor<'_, '_, '_> {
             role: Role::Value,
             score: 0.0,
             metrics: default(),
+            contexts: Vec::new(),
+            context: None,
         };
         self.b.by_sym.insert(sym, self.b.nodes.len() as NodeId);
         self.b.nodes.push(node);
@@ -287,6 +312,12 @@ impl Extractor<'_, '_, '_> {
                 self.generic_bounds(sym, &bounds);
                 bounds.insert("Self".to_string(), vec![sym]);
                 for member_id in &tr.items {
+                    if let Some(ItemEnum::Function(f)) = krate.index.get(member_id).map(|i| &i.inner)
+                        && let (Some(name), Some(method)) = (&krate.index[member_id].name, self.m.symbol(member_id))
+                    {
+                        let receiver = f.sig.inputs.first().is_some_and(|(n, _)| n == "self");
+                        self.b.exec.trait_methods.entry(sym).or_default().push((name.clone(), method, receiver));
+                    }
                     self.member(member_id, sym);
                     self.function_relations(member_id, sym, &bounds);
                 }
@@ -307,6 +338,7 @@ impl Extractor<'_, '_, '_> {
         for field_id in fields {
             self.member(field_id, owner);
             let Some(ItemEnum::StructField(ty)) = krate.index.get(*field_id).map(|i| &i.inner) else { continue };
+            self.endpoints(owner, ty);
             for (to, shared) in self.types(ty, bounds) {
                 self.relate(owner, to, if shared { EdgeKind::Shares } else { EdgeKind::Owns });
             }
@@ -326,6 +358,79 @@ impl Extractor<'_, '_, '_> {
         }
         for (to, _) in targets {
             self.relate(owner, to, EdgeKind::Signature);
+        }
+    }
+
+    /// Record a function's or method's span, the ends of channels it takes,
+    /// and whether it runs a closure in another context.
+    fn function(&mut self, id: &Id, sym: SymId, f: &Function) {
+        let Some(loc) = self.m.location(id) else { return };
+        if let Some(span) = &self.krate.index[id].span {
+            let (first, last) = (span.begin.0 as u32 - 1, span.end.0 as u32 - 1);
+            self.b.exec.fn_spans.entry(loc.path).or_default().push((first, last, sym));
+        }
+        for (_, ty) in &f.sig.inputs {
+            self.endpoints(sym, ty);
+        }
+        let param_bounds = f.generics.params.iter().filter_map(|p| match &p.kind {
+            GenericParamDefKind::Type { bounds, .. } => Some(&bounds[..]),
+            _ => None,
+        });
+        let where_bounds = f.generics.where_predicates.iter().filter_map(|p| match p {
+            WherePredicate::BoundPredicate { bounds, .. } => Some(&bounds[..]),
+            _ => None,
+        });
+        let impl_bounds = f.sig.inputs.iter().filter_map(|(_, t)| match t {
+            Type::ImplTrait(bounds) => Some(&bounds[..]),
+            _ => None,
+        });
+        if param_bounds.chain(where_bounds).chain(impl_bounds).any(is_sent_closure) {
+            self.b.exec.spawners.insert(sym);
+        }
+    }
+
+    /// Record the channel ends a type holds, for the item `holder`.
+    fn endpoints(&mut self, holder: SymId, ty: &Type) {
+        match ty {
+            Type::ResolvedPath(p) => {
+                let canonical = self.krate.paths.get(&p.id).filter(|s| s.crate_id != 0).map(|s| s.path.join("::"));
+                let item = match p.args.as_deref() {
+                    Some(GenericArgs::AngleBracketed { args, .. }) => args.iter().find_map(|a| match a {
+                        GenericArg::Type(t) => Some(t),
+                        _ => None,
+                    }),
+                    _ => None,
+                };
+                // A channel of a generic parameter is a building block, not a channel of the design.
+                if let (Some(canonical), Some(item)) = (canonical, item)
+                    && !matches!(item, Type::Generic(_))
+                    && let Some((family, end)) = canonical.rsplit_once("::")
+                    && let Some(send) = channel_end(end)
+                {
+                    let item_sym = match item {
+                        Type::ResolvedPath(ip) => self.m.symbol(&ip.id),
+                        _ => None,
+                    };
+                    self.b.exec.endpoints.push(Endpoint {
+                        holder,
+                        family: family.to_string(),
+                        send,
+                        item: type_name(item),
+                        item_sym,
+                    });
+                    return;
+                }
+                if let Some(GenericArgs::AngleBracketed { args, .. }) = p.args.as_deref() {
+                    for arg in args {
+                        if let GenericArg::Type(t) = arg {
+                            self.endpoints(holder, t);
+                        }
+                    }
+                }
+            }
+            Type::Tuple(types) => types.iter().for_each(|t| self.endpoints(holder, t)),
+            Type::Slice(t) | Type::Array { type_: t, .. } | Type::BorrowedRef { type_: t, .. } => self.endpoints(holder, t),
+            _ => {}
         }
     }
 
@@ -384,7 +489,16 @@ impl Extractor<'_, '_, '_> {
 
         let mut bounds = bounds;
         bounds.insert("Self".to_string(), self_sym.into_iter().collect());
+        let trait_display = trait_sym.map(|t| self.b.index.symbols[t as usize].display_path());
         for member_id in &imp.items {
+            if let Some(trait_display) = &trait_display
+                && let Some(member) = krate.index.get(member_id)
+                && let (ItemEnum::Function(_), Some(name)) = (&member.inner, &member.name)
+                && let Some(method) = self.m.symbol(member_id)
+                && let Some(trait_method) = self.m.by_path(&format!("{trait_display}::{name}"))
+            {
+                self.b.exec.dispatch.entry(trait_method).or_default().push(method);
+            }
             self.member(member_id, owner);
             self.function_relations(member_id, owner, &bounds);
         }
@@ -522,6 +636,40 @@ impl Extractor<'_, '_, '_> {
     }
 }
 
+/// Whether bounds describe a closure that can be sent to another thread.
+fn is_sent_closure(bounds: &[GenericBound]) -> bool {
+    let names: Vec<&str> = bounds
+        .iter()
+        .filter_map(|b| match b {
+            GenericBound::TraitBound { trait_, .. } => Some(last_segment(&trait_.path)),
+            _ => None,
+        })
+        .collect();
+    names.iter().any(|n| matches!(*n, "Fn" | "FnMut" | "FnOnce")) && names.contains(&"Send")
+}
+
+/// For a type named like one end of a channel, whether it is the sending end.
+fn channel_end(name: &str) -> Option<bool> {
+    match name {
+        "Sender" | "SyncSender" | "UnboundedSender" | "Producer" => Some(true),
+        "Receiver" | "UnboundedReceiver" | "Consumer" => Some(false),
+        _ => None,
+    }
+}
+
+/// A type as written, without generic arguments, like `msg::db::Msg`.
+fn type_name(ty: &Type) -> String {
+    match ty {
+        Type::ResolvedPath(p) => p.path.clone(),
+        Type::Primitive(name) | Type::Generic(name) => name.clone(),
+        Type::Tuple(types) if types.is_empty() => "()".to_string(),
+        Type::Tuple(types) => format!("({})", types.iter().map(type_name).collect::<Vec<_>>().join(", ")),
+        Type::BorrowedRef { type_, .. } => format!("&{}", type_name(type_)),
+        Type::Slice(t) => format!("[{}]", type_name(t)),
+        _ => "_".to_string(),
+    }
+}
+
 fn last_segment(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
@@ -567,6 +715,21 @@ mod tests {
         assert_eq!(lines[5], Some(2));
         assert_eq!(lines[10], Some(1));
         assert_eq!(lines.len(), 11);
+    }
+
+    #[test]
+    fn sent_closures_and_channel_ends() {
+        let bound = |name: &str| GenericBound::TraitBound {
+            trait_: RdPath { path: name.to_string(), id: Id(0), args: None },
+            generic_params: Vec::new(),
+            modifier: rustmax_rustdoc::rustdoc_types::TraitBoundModifier::None,
+        };
+        assert!(is_sent_closure(&[bound("FnMut"), bound("Send")]));
+        assert!(!is_sent_closure(&[bound("FnMut")]));
+        assert!(!is_sent_closure(&[bound("Iterator"), bound("Send")]));
+        assert_eq!(channel_end("Producer"), Some(true));
+        assert_eq!(channel_end("UnboundedReceiver"), Some(false));
+        assert_eq!(channel_end("Vec"), None);
     }
 
     #[test]

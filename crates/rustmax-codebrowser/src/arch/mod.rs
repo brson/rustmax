@@ -7,7 +7,9 @@
 //! Then ranks the nodes, so the few that matter can be shown
 //! and the rest hidden. See `botdocs/arch-viewer.md`.
 
+mod exec;
 mod facts;
+mod lanes;
 mod rank;
 mod report;
 mod view;
@@ -18,6 +20,7 @@ use rmx::prelude::*;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+pub use exec::{Channel, ChannelKind, Context, ContextKind, Exec, Lifecycle};
 pub use report::report;
 pub use view::Budget;
 
@@ -39,6 +42,7 @@ pub struct Arch {
     /// Sorted by score, highest first.
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
+    pub exec: Exec,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,6 +78,10 @@ pub struct Node {
     pub role: Role,
     pub score: f64,
     pub metrics: rank::Metrics,
+    /// The execution contexts that run the node's code, as indexes into `Exec::contexts`.
+    pub contexts: Vec<u32>,
+    /// The context the node belongs to, if one stands out.
+    pub context: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -152,12 +160,12 @@ pub fn analyze(config: &Config) -> AnyResult<Arch> {
         builder.add_crate(krate, is_lib);
         Ok(())
     })?;
-    let mut arch = builder.finish(metadata.target_directory.clone());
+    let mut arch = builder.finish(metadata.target_directory.clone())?;
     rank::rank(&mut arch);
     Ok(arch)
 }
 
-/// Write the concept map and the graph as JSON to `output`, by default `target/rmxarch`.
+/// Write the concept map, the execution view, and the graph as JSON to `output`, by default `target/rmxarch`.
 ///
 /// Nodes link to their source in a code browser site
 /// if one has been built in its default place, `target/rmxbrowse`.
@@ -173,6 +181,7 @@ pub fn write_site(arch: &Arch, output: Option<&Path>, budget: Budget) -> AnyResu
         }
     });
     view::write(arch, &output, budget, source_base.as_deref())?;
+    lanes::write(arch, &output, source_base.as_deref())?;
     let json = output.join("arch.json");
     std::fs::write(&json, rmx::serde_json::to_string_pretty(arch)?)
         .with_context(|| format!("failed to write {}", json.display()))?;
