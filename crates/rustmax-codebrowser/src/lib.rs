@@ -106,9 +106,13 @@ pub fn prepare(config: &Config) -> AnyResult<Prepared> {
     if config.arch {
         // One rustdoc pass for both: the relations are applied after the architecture is built from the index.
         let mut edits = Vec::new();
-        arch = Some(arch::analyze_index(&metadata, &index, |krate| {
-            edits.extend(rustdoc::relations(&index, krate))
-        })?);
+        let overrides = arch::Overrides::load_or_default(root)?;
+        arch = Some(arch::analyze_index(
+            &metadata,
+            &index,
+            overrides,
+            |krate| edits.extend(rustdoc::relations(&index, krate)),
+        )?);
         let relations = rustdoc::apply(&mut index, edits);
         eprintln!("Added {relations} trait and impl relations from rustdoc JSON.");
     } else if config.rustdoc {

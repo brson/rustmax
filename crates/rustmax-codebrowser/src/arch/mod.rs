@@ -15,6 +15,7 @@ mod markdown;
 mod own;
 mod rank;
 mod report;
+mod since;
 mod spine;
 mod system;
 mod view;
@@ -30,6 +31,7 @@ pub use diff::diff;
 pub use exec::{Channel, ChannelKind, Context, ContextKind, Exec, Lifecycle, LifecycleMethod};
 pub use markdown::markdown;
 pub use report::report;
+pub use since::analyze_since;
 pub use spine::{Note, Spine, Step, StepKind};
 pub use view::Budget;
 
@@ -97,6 +99,18 @@ impl Overrides {
         let overrides = rmx::toml::from_str(&text)
             .with_context(|| format!("failed to parse {}", path.display()))?;
         Ok(Some(overrides))
+    }
+
+    /// Read the overrides in a workspace root, saying so, or none.
+    pub(crate) fn load_or_default(workspace_root: &Path) -> AnyResult<Overrides> {
+        let overrides = Overrides::load(workspace_root)?;
+        if overrides.is_some() {
+            eprintln!(
+                "Applying {}.",
+                workspace_root.join(Overrides::FILE).display()
+            );
+        }
+        Ok(overrides.unwrap_or_default())
     }
 
     /// The hidden path prefix covering an item path, if any.
@@ -323,7 +337,8 @@ pub fn analyze(config: &Config) -> AnyResult<Arch> {
         }
     };
     let index = Index::load(&scip_path)?;
-    analyze_index(&metadata, &index, |_| {})
+    let overrides = Overrides::load_or_default(root)?;
+    analyze_index(&metadata, &index, overrides, |_| {})
 }
 
 /// Analyze a workspace whose SCIP index is loaded, calling `also` with each crate's rustdoc JSON,
@@ -331,15 +346,11 @@ pub fn analyze(config: &Config) -> AnyResult<Arch> {
 pub(crate) fn analyze_index(
     metadata: &Metadata,
     index: &Index,
+    overrides: Overrides,
     mut also: impl FnMut(&rustmax_rustdoc::rustdoc_types::Crate),
 ) -> AnyResult<Arch> {
-    let root = &metadata.workspace_root;
     rustmax_rustdoc::check_json_toolchain()?;
-    let overrides = Overrides::load(root)?;
-    if overrides.is_some() {
-        eprintln!("Applying {}.", root.join(Overrides::FILE).display());
-    }
-    let mut builder = facts::Builder::new(metadata, index, overrides.unwrap_or_default())?;
+    let mut builder = facts::Builder::new(metadata, index, overrides)?;
     crate::rustdoc::for_each_crate(metadata, |krate, is_lib| {
         builder.add_crate(krate, is_lib);
         also(krate);

@@ -346,8 +346,14 @@ struct CliCmdArch {
     #[arg(long)]
     md: bool,
     /// Print how the architecture changed since an earlier run's `arch.json`, as markdown.
-    #[arg(long, value_name = "ARCH_JSON")]
+    #[arg(long, value_name = "ARCH_JSON", conflicts_with = "since")]
     diff_from: Option<std::path::PathBuf>,
+    /// Print how the architecture changed since a git revision, as markdown.
+    ///
+    /// The revision is analyzed in a temporary worktree, with the current `rmx-arch.toml`.
+    /// The first run for a commit indexes it with rust-analyzer; later runs reuse the index.
+    #[arg(long, value_name = "REV")]
+    since: Option<String>,
 }
 
 /// Source browser options shared by `browse` and `rmxdoc-browse`.
@@ -964,7 +970,11 @@ impl CliCmdArch {
     fn run(&self) -> AnyResult<()> {
         let config = rustmax_codebrowser::arch::Config { workspace: self.workspace.clone(), scip: self.scip.clone() };
         // Read the earlier graph first: it may be the one this run overwrites.
-        let old = self.diff_from.as_deref().map(rustmax_codebrowser::arch::Arch::load).transpose()?;
+        let old = match (&self.diff_from, &self.since) {
+            (Some(path), _) => Some(rustmax_codebrowser::arch::Arch::load(path)?),
+            (None, Some(rev)) => Some(rustmax_codebrowser::arch::analyze_since(&config, rev)?),
+            (None, None) => None,
+        };
         let arch = rustmax_codebrowser::arch::analyze(&config)?;
         if let Some(top) = self.report {
             print!("{}", rustmax_codebrowser::arch::report(&arch, top));
