@@ -336,12 +336,15 @@ struct CliCmdArch {
     /// Use an existing SCIP index instead of running `rust-analyzer scip`.
     #[arg(long)]
     scip: Option<std::path::PathBuf>,
-    /// Output directory for the concept map and `arch.json`. Defaults to `rmxarch` in the target directory.
+    /// Output directory for the pages, `arch.md`, and `arch.json`. Defaults to `rmxarch` in the target directory.
     #[arg(short, long)]
     output: Option<std::path::PathBuf>,
     /// Also print a text report, with this many of the highest-ranked nodes of each role.
     #[arg(long, value_name = "N", num_args = 0..=1, default_missing_value = "15")]
     report: Option<usize>,
+    /// Print the architecture as markdown, as written to `arch.md`, for handing to an agent.
+    #[arg(long)]
+    md: bool,
 }
 
 /// Source browser options shared by `browse` and `rmxdoc-browse`.
@@ -956,8 +959,22 @@ impl CliCmdArch {
             print!("{}", rustmax_codebrowser::arch::report(&arch, top));
         }
         let output = rustmax_codebrowser::arch::write_site(&arch, self.output.as_deref(), default())?;
-        println!("Analyzed {} nodes and {} edges.", arch.nodes.len(), arch.edges.len());
-        println!("Open {}/index.html to view.", output.display());
+        if self.md {
+            print!("{}", rustmax_codebrowser::arch::markdown(&arch, default()));
+        }
+        // Keep standard output to the markdown when it is asked for.
+        let status = format!(
+            "Analyzed {} nodes and {} edges.\nOpen {}/system.html to view, or read {}/arch.md.",
+            arch.nodes.len(),
+            arch.edges.len(),
+            output.display(),
+            output.display()
+        );
+        if self.md {
+            eprintln!("{status}");
+        } else {
+            println!("{status}");
+        }
         Ok(())
     }
 }

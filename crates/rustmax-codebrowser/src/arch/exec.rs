@@ -88,6 +88,18 @@ pub enum ContextKind {
     Process,
 }
 
+impl ContextKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            ContextKind::Caller => "caller",
+            ContextKind::Thread => "thread",
+            ContextKind::Task => "task",
+            ContextKind::Callback => "callback",
+            ContextKind::Process => "process",
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Channel {
     pub kind: ChannelKind,
@@ -342,7 +354,7 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
         let spawner = resolve(site.caller);
         let name = match &entries[..] {
             [only] => only.clone(),
-            _ => format!("{} in {}", kind_name(site.kind), short_path(index, site.caller)),
+            _ => format!("{} in {}", site.kind.name(), short_path(index, site.caller)),
         };
         contexts.push(Context {
             name,
@@ -533,16 +545,6 @@ pub(super) fn build(input: Input) -> AnyResult<Built> {
     }
 
     Ok(Built { exec: Exec { contexts, channels, lifecycles }, node_contexts, homes: home })
-}
-
-fn kind_name(kind: ContextKind) -> &'static str {
-    match kind {
-        ContextKind::Caller => "caller",
-        ContextKind::Thread => "thread",
-        ContextKind::Task => "task",
-        ContextKind::Callback => "callback",
-        ContextKind::Process => "process",
-    }
 }
 
 /// Pair channel ends by family and item type.

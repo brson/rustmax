@@ -89,7 +89,11 @@ pub fn rank(arch: &mut Arch) {
 
     // Sort nodes by score, renumbering edges to match.
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|a, b| arch.nodes[*b].score.total_cmp(&arch.nodes[*a].score));
+    // Ties go by path, so the order, and everything shown in it, is the same from run to run.
+    order.sort_by(|a, b| {
+        let (a, b) = (&arch.nodes[*a], &arch.nodes[*b]);
+        b.score.total_cmp(&a.score).then_with(|| a.path.cmp(&b.path)).then_with(|| a.line.cmp(&b.line))
+    });
     let mut new_id = vec![0; n];
     for (new, old) in order.iter().enumerate() {
         new_id[*old] = new as u32;

@@ -33,19 +33,19 @@ const BOX_EXPORTS: usize = 3;
 const EDGE_ITEMS: usize = 2;
 
 /// A dependency between crates: the items of `to` that `from` uses, best ranked first.
-struct Dep {
-    from: usize,
-    to: usize,
-    items: Vec<NodeId>,
+pub(super) struct Dep {
+    pub from: usize,
+    pub to: usize,
+    pub items: Vec<NodeId>,
     /// Whether a path through other crates implies it.
-    implied: bool,
+    pub implied: bool,
 }
 
-struct System {
-    crates: Vec<String>,
-    deps: Vec<Dep>,
+pub(super) struct System {
+    pub crates: Vec<String>,
+    pub deps: Vec<Dep>,
     /// Groups of crate indexes, largest first.
-    subsystems: Vec<Vec<usize>>,
+    pub subsystems: Vec<Vec<usize>>,
 }
 
 /// Write the system map to `dir/system.html`.
@@ -56,7 +56,7 @@ pub fn write(arch: &Arch, dir: &Path, source_base: Option<&str>) -> AnyResult<()
     std::fs::write(&path, html).with_context(|| format!("failed to write {}", path.display()))
 }
 
-fn build(arch: &Arch) -> System {
+pub(super) fn build(arch: &Arch) -> System {
     let crates: Vec<String> = arch.crates.iter().map(|c| c.name.clone()).collect();
     let index: BTreeMap<&str, usize> = crates.iter().enumerate().map(|(i, c)| (c.as_str(), i)).collect();
     let mut deps: Vec<Dep> = arch
@@ -116,7 +116,7 @@ fn build(arch: &Arch) -> System {
 }
 
 /// A subsystem's name: its crate with the shortest name, or "standalone" for crates on their own.
-fn subsystem_name<'a>(system: &'a System, members: &[usize]) -> &'a str {
+pub(super) fn subsystem_name<'a>(system: &'a System, members: &[usize]) -> &'a str {
     let connected = system.deps.iter().any(|d| members.contains(&d.from));
     if !connected {
         return "standalone";
@@ -137,7 +137,7 @@ fn subsystem_name<'a>(system: &'a System, members: &[usize]) -> &'a str {
 }
 
 /// A crate's leading exports: its best-ranked items that other crates use.
-fn exports(arch: &Arch, krate: &str) -> Vec<NodeId> {
+pub(super) fn exports(arch: &Arch, krate: &str) -> Vec<NodeId> {
     arch.nodes
         .iter()
         .enumerate()

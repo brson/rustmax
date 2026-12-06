@@ -43,7 +43,7 @@ pub(super) fn anchor(id: NodeId) -> String {
 }
 
 /// The targets of a field worth a branch: workspace types that are not small values.
-fn shown_targets(arch: &Arch, field: &Field) -> Vec<NodeId> {
+pub(super) fn shown_targets(arch: &Arch, field: &Field) -> Vec<NodeId> {
     field
         .targets
         .iter()
@@ -68,7 +68,7 @@ impl Tree<'_> {
     /// A type's name, linking to its own tree if it has one, else to its source.
     fn name(&self, id: NodeId, root: NodeId) -> String {
         let node = &self.arch.nodes[id as usize];
-        let class = format!("tn r-{}", role_name(node.role));
+        let class = format!("tn r-{}", node.role.name());
         if id != root && self.roots.contains(&id) {
             return format!(r##"<a class="{class}" href="#{}">{}</a>"##, anchor(id), escape(&node.name));
         }
@@ -87,7 +87,7 @@ impl Tree<'_> {
         let detail = if node.role == Role::Trait {
             format!("trait, {} implementors", node.metrics.impls)
         } else {
-            format!("{} · {}", role_name(node.role), node.krate)
+            format!("{} · {}", node.role.name(), node.krate)
         };
         format!(r#" <span class="tm">{}</span>"#, escape(&detail))
     }
@@ -159,16 +159,6 @@ impl Tree<'_> {
     }
 }
 
-fn role_name(role: Role) -> &'static str {
-    match role {
-        Role::Trait => "trait",
-        Role::Component => "component",
-        Role::Data => "data",
-        Role::Value => "value",
-        Role::Function => "function",
-    }
-}
-
 fn page(arch: &Arch, source_base: Option<&str>) -> String {
     let roots = roots(arch);
     let mut tree =
@@ -180,7 +170,7 @@ fn page(arch: &Arch, source_base: Option<&str>) -> String {
             index,
             r##"<li><a href="#{}"><i class="sw r-{}"></i>{}</a></li>"##,
             anchor(*id),
-            role_name(node.role),
+            node.role.name(),
             escape(&node.name)
         )
         .unwrap();

@@ -13,8 +13,9 @@ Status: phases 1 to 4 are implemented as `rustmax arch [WORKSPACE] [--scip
 INDEX] [-o DIR] [--report [N]]`, in `crates/rustmax-codebrowser/src/arch/`.
 It writes to `target/rmxarch`: `system.html` (system map), `index.html`
 (concept map), `exec.html` (execution view), `own.html` (ownership trees),
-and `arch.json` (the whole graph). With `--report` it prints the ranked
-text report. Phase 5 is a proposal.
+`arch.md` (all of it as markdown, for agents and diffs), and `arch.json`
+(the whole graph). `--md` prints `arch.md`; `--report` prints the ranked
+text report used for tuning. The rest of phase 5 is a proposal.
 
 
 ## Implementation notes
@@ -533,3 +534,17 @@ Rough edges:
   with many dependencies do not lay out cleanly in layers.
 - `megaspace-loudness` and `megaspace-reverb` are drawn as part of synth4,
   which by dependency they are.
+
+
+## `arch.md`
+
+`arch/markdown.rs`. Subsystems with their crates (those building on others
+first, each with its summary, leading exports and direct dependencies),
+the leading traits, components and data (location, summary, implementors
+or adapters, fields with their types, holders, contexts), contexts with
+where they start, channels between contexts, and trait lifecycles. About
+200 lines and 17 KB for synth4.
+
+It has no scores, and node order breaks score ties by path, so two runs on
+the same code give the same file and a diff between commits shows only
+changes in the architecture.

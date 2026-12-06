@@ -218,16 +218,6 @@ fn short_family(family: &str) -> &str {
     family.rsplit("::").next().unwrap_or(family)
 }
 
-fn kind_name(kind: ContextKind) -> &'static str {
-    match kind {
-        ContextKind::Caller => "caller",
-        ContextKind::Thread => "thread",
-        ContextKind::Task => "task",
-        ContextKind::Callback => "callback",
-        ContextKind::Process => "process",
-    }
-}
-
 /// A lane's title and subtitle.
 fn lane_heading(arch: &Arch, lane: &Lane) -> (String, String) {
     match lane.context {
@@ -238,7 +228,7 @@ fn lane_heading(arch: &Arch, lane: &Lane) -> (String, String) {
                 ContextKind::Caller => ("caller".to_string(), "not started by the workspace".to_string()),
                 kind => {
                     let via = ctx.via.as_deref().map(|v| format!(" via {v}")).unwrap_or_default();
-                    (ctx.name.clone(), format!("{}{via}", kind_name(kind)))
+                    (ctx.name.clone(), format!("{}{via}", kind.name()))
                 }
             }
         }
@@ -257,17 +247,7 @@ fn box_text(arch: &Arch, id: NodeId) -> (String, String) {
     } else {
         node.name.clone()
     };
-    (title, format!("{} · {}", role_class(node.role), node.krate))
-}
-
-fn role_class(role: Role) -> &'static str {
-    match role {
-        Role::Trait => "trait",
-        Role::Component => "component",
-        Role::Data => "data",
-        Role::Value => "value",
-        Role::Function => "function",
-    }
+    (title, format!("{} · {}", node.role.name(), node.krate))
 }
 
 fn text_width(title: &str, subtitle: &str) -> f64 {
@@ -439,7 +419,7 @@ fn svg(arch: &Arch, lanes: &Lanes) -> String {
         write!(
             s,
             r#"<g class="n r-{class}" data-id="{i}" transform="translate({x:.1} {y:.1})"><rect class="box" width="{w:.1}" height="{NODE_HEIGHT}" rx="4"/><rect class="bar" width="4" height="{NODE_HEIGHT}" rx="2"/><text class="t1" x="{PADDING}" y="17">{title}</text><text class="t2" x="{PADDING}" y="32">{subtitle}</text></g>"#,
-            class = role_class(arch.nodes[*id as usize].role),
+            class = arch.nodes[*id as usize].role.name(),
             x = box_x(i),
             y = box_y[i],
             w = box_w(i),
@@ -504,7 +484,7 @@ fn context_table(arch: &Arch, source_base: Option<&str>) -> String {
             s,
             r#"<tr><td>{}</td><td>{}</td><td>{}</td><td>{spawner}</td><td>{site}</td><td class="num">{}</td><td>{}</td></tr>"#,
             escape(&ctx.name),
-            kind_name(ctx.kind),
+            ctx.kind.name(),
             escape(ctx.via.as_deref().unwrap_or("")),
             ctx.reach,
             escape(&ctx.entries.join(", ")),

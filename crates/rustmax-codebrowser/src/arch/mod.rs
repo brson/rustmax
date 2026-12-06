@@ -10,6 +10,7 @@
 mod exec;
 mod facts;
 mod lanes;
+mod markdown;
 mod own;
 mod rank;
 mod report;
@@ -23,6 +24,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 pub use exec::{Channel, ChannelKind, Context, ContextKind, Exec, Lifecycle};
+pub use markdown::markdown;
 pub use report::report;
 pub use view::Budget;
 
@@ -138,6 +140,18 @@ pub enum Role {
     Function,
 }
 
+impl Role {
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Trait => "trait",
+            Role::Component => "component",
+            Role::Data => "data",
+            Role::Value => "value",
+            Role::Function => "function",
+        }
+    }
+}
+
 /// A relation from one node to another.
 #[derive(Debug, Clone, Serialize)]
 pub struct Edge {
@@ -192,7 +206,8 @@ pub fn analyze(config: &Config) -> AnyResult<Arch> {
     Ok(arch)
 }
 
-/// Write the system map, concept map, execution view, and ownership trees, and the graph as JSON, to `output`, by default `target/rmxarch`.
+/// Write the system map, concept map, execution view, and ownership trees,
+/// the architecture as markdown, and the graph as JSON, to `output`, by default `target/rmxarch`.
 ///
 /// Nodes link to their source in a code browser site
 /// if one has been built in its default place, `target/rmxbrowse`.
@@ -211,6 +226,8 @@ pub fn write_site(arch: &Arch, output: Option<&Path>, budget: Budget) -> AnyResu
     lanes::write(arch, &output, source_base.as_deref())?;
     system::write(arch, &output, source_base.as_deref())?;
     own::write(arch, &output, source_base.as_deref())?;
+    let md = output.join("arch.md");
+    std::fs::write(&md, markdown(arch, budget)).with_context(|| format!("failed to write {}", md.display()))?;
     let json = output.join("arch.json");
     std::fs::write(&json, rmx::serde_json::to_string_pretty(arch)?)
         .with_context(|| format!("failed to write {}", json.display()))?;

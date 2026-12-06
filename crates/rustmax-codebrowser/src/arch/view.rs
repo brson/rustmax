@@ -219,7 +219,7 @@ fn label(arch: &Arch, item: &Item) -> Label {
     match item {
         Item::Node(id) => {
             let node = &arch.nodes[*id as usize];
-            let role = role_name(node.role);
+            let role = node.role.name();
             Label { title: node.name.clone(), subtitle: format!("{role} · {}", node.krate), class: role }
         }
         Item::Family { of, members } => Label {
@@ -227,16 +227,6 @@ fn label(arch: &Arch, item: &Item) -> Label {
             subtitle: format!("implementors of {}", arch.nodes[*of as usize].name),
             class: "family",
         },
-    }
-}
-
-fn role_name(role: Role) -> &'static str {
-    match role {
-        Role::Trait => "trait",
-        Role::Component => "component",
-        Role::Data => "data",
-        Role::Value => "value",
-        Role::Function => "function",
     }
 }
 
@@ -412,7 +402,7 @@ pub(super) fn node_panel(
     json!({
         "name": node.name,
         "path": node.path,
-        "role": role_name(node.role),
+        "role": node.role.name(),
         "crate": node.krate,
         "summary": node.summary,
         "href": href(id),
@@ -546,7 +536,7 @@ fn page(arch: &Arch, map: &Map, source_base: Option<&str>) -> String {
         write!(
             table,
             "<tr><td>{name}</td><td>{}</td><td>{}</td><td class=\"num\">{:.1}</td><td>{}</td></tr>",
-            role_name(node.role),
+            node.role.name(),
             escape(&node.krate),
             node.score,
             escape(&super::report::reasons(node)),
