@@ -2,11 +2,11 @@
 //! and the channels between them, with the trait lifecycles beneath.
 
 use super::view::{self, Page, PageKind};
-use super::{Arch, ChannelKind, ContextKind, Lifecycle, LifecycleMethod, NodeId, Role};
+use super::{Arch, ChannelKind, ContextKind, Lifecycle, LifecycleMethod, Links, NodeId, Role};
 use crate::highlight::escape;
 use rmx::prelude::*;
 use rmx::serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
 
@@ -55,11 +55,16 @@ struct Lanes {
 }
 
 /// Write the execution page to `dir/exec.html`.
-pub fn write(arch: &Arch, dir: &Path, source_base: Option<&str>) -> AnyResult<()> {
+pub fn write(arch: &Arch, dir: &Path, links: &Links) -> AnyResult<()> {
     let lanes = select(arch);
-    let html = page(arch, &lanes, source_base);
+    let html = page(arch, &lanes, links);
     let path = dir.join("exec.html");
     std::fs::write(&path, html).with_context(|| format!("failed to write {}", path.display()))
+}
+
+/// The nodes with a box in some lane.
+pub(super) fn shown_nodes(arch: &Arch) -> HashSet<NodeId> {
+    select(arch).boxes.iter().map(|(id, _)| *id).collect()
 }
 
 fn select(arch: &Arch) -> Lanes {
@@ -508,7 +513,8 @@ fn lifecycles(arch: &Arch, lanes: &Lanes) -> String {
 }
 
 /// Every context found, with where it starts.
-fn context_table(arch: &Arch, source_base: Option<&str>) -> String {
+fn context_table(arch: &Arch, links: &Links) -> String {
+    let source_base = links.source.as_deref();
     let mut s = String::new();
     for ctx in &arch.exec.contexts {
         let site = match (&ctx.file, source_base) {
@@ -536,18 +542,19 @@ fn context_table(arch: &Arch, source_base: Option<&str>) -> String {
     s
 }
 
-fn panel_data(arch: &Arch, lanes: &Lanes, source_base: Option<&str>) -> Value {
+fn panel_data(arch: &Arch, lanes: &Lanes, links: &Links) -> Value {
+    let source_base = links.source.as_deref();
     let shown: HashMap<NodeId, usize> = lanes.boxes.iter().enumerate().map(|(i, (id, _))| (*id, i)).collect();
     let href = |id: NodeId| {
         let node = &arch.nodes[id as usize];
         source_base.map(|base| format!("{base}{}.html#L{}", node.file, node.line + 1))
     };
     let link = |id: NodeId| json!([arch.nodes[id as usize].name, shown.get(&id), href(id)]);
-    let items: Vec<Value> = lanes.boxes.iter().map(|(id, _)| view::node_panel(arch, *id, &link, &href)).collect();
+    let items: Vec<Value> = lanes.boxes.iter().map(|(id, _)| view::node_panel(arch, *id, &link, &href, links)).collect();
     json!(items)
 }
 
-fn page(arch: &Arch, lanes: &Lanes, source_base: Option<&str>) -> String {
+fn page(arch: &Arch, lanes: &Lanes, links: &Links) -> String {
     let canvas = format!("{}{}", svg(arch, lanes), lifecycles(arch, lanes));
     let footer = format!(
         r#"  <div class="legend">
@@ -562,7 +569,7 @@ fn page(arch: &Arch, lanes: &Lanes, source_base: Option<&str>) -> String {
       <tbody>{}</tbody>
     </table>
   </details>"#,
-        context_table(arch, source_base)
+        context_table(arch, links)
     );
     view::shell(
         arch,
@@ -572,7 +579,8 @@ fn page(arch: &Arch, lanes: &Lanes, source_base: Option<&str>) -> String {
             canvas: &canvas,
             footer: &footer,
             hint: "Each lane is a context the code runs in. Select a box to see what it is and where else it runs.",
-            items: &panel_data(arch, lanes, source_base),
+            home: links.home.as_deref(),
+            items: &panel_data(arch, lanes, links),
         },
     )
 }

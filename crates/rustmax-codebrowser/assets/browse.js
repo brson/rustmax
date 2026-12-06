@@ -94,6 +94,7 @@
         if (s.pkg) meta += '<span>' + escapeHtml(s.pkg) + '</span>';
         if (s.def) meta += '<a href="' + escapeHtml(root + s.def) + '">definition</a>';
         if (docsUrl(s)) meta += '<a href="' + escapeHtml(docsUrl(s)) + '">docs</a>';
+        if (s.arch) meta += '<a href="' + escapeHtml(root + s.arch) + '">architecture</a>';
         meta += '<button data-refs="' + id + '">' + count(s.refs) + ' references</button>';
         if (s.imps) meta += '<button data-refs="' + id + '">' + count(s.imps) + ' implementations</button>';
         if (s.impls) meta += '<button data-refs="' + id + '">' + count(s.impls) + ' impls</button>';

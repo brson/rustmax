@@ -23,7 +23,7 @@ use crate::index::{self, Index};
 use crate::metadata::Metadata;
 use rmx::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub use exec::{Channel, ChannelKind, Context, ContextKind, Exec, Lifecycle, LifecycleMethod};
@@ -319,7 +319,18 @@ pub fn analyze(config: &Config) -> AnyResult<Arch> {
     Ok(arch)
 }
 
-/// Write the system map, concept map, execution view, and ownership trees,
+/// Where the architecture pages link to: source pages, API docs, and the site they are part of.
+#[derive(Default)]
+pub struct Links {
+    /// The code browser's root, relative to the pages, like `../src/`.
+    pub source: Option<String>,
+    /// API docs of nodes by path, relative to the pages.
+    pub docs: HashMap<String, String>,
+    /// A page the architecture is part of, relative to the pages, like `../index.html`.
+    pub home: Option<String>,
+}
+
+/// Write the system map, concept map, execution view, call spines, and ownership trees,
 /// the architecture as markdown, and the graph as JSON, to `output`, by default `target/rmxarch`.
 ///
 /// Nodes link to their source in a code browser site
@@ -328,24 +339,56 @@ pub fn analyze(config: &Config) -> AnyResult<Arch> {
 pub fn write_site(arch: &Arch, output: Option<&Path>, budget: Budget) -> AnyResult<PathBuf> {
     let output = output.map(Path::to_path_buf).unwrap_or_else(|| arch.target_directory.join("rmxarch"));
     let browser = arch.target_directory.join("rmxbrowse");
-    let source_base = browser.join("_rmx").join("browse.js").exists().then(|| {
+    let source = browser.join("_rmx").join("browse.js").exists().then(|| {
         if output == arch.target_directory.join("rmxarch") {
             "../rmxbrowse/".to_string()
         } else {
             format!("file://{}/", browser.display())
         }
     });
-    view::write(arch, &output, budget, source_base.as_deref())?;
-    lanes::write(arch, &output, source_base.as_deref())?;
-    system::write(arch, &output, source_base.as_deref())?;
-    own::write(arch, &output, source_base.as_deref())?;
-    spine::write(arch, &output, source_base.as_deref())?;
+    write_site_linked(arch, &output, budget, &Links { source, ..default() })?;
+    Ok(output)
+}
+
+/// Write the site to `output`, as [`write_site`] does, linking where `links` says.
+pub fn write_site_linked(arch: &Arch, output: &Path, budget: Budget, links: &Links) -> AnyResult<()> {
+    std::fs::create_dir_all(output).with_context(|| format!("failed to create {}", output.display()))?;
+    view::write(arch, output, budget, links)?;
+    lanes::write(arch, output, links)?;
+    system::write(arch, output, links)?;
+    own::write(arch, output, links)?;
+    spine::write(arch, output, links)?;
     let md = output.join("arch.md");
     std::fs::write(&md, markdown(arch, budget)).with_context(|| format!("failed to write {}", md.display()))?;
     let json = output.join("arch.json");
     std::fs::write(&json, rmx::serde_json::to_string_pretty(arch)?)
         .with_context(|| format!("failed to write {}", json.display()))?;
-    Ok(output)
+    Ok(())
+}
+
+/// The page that best shows each node, by path, relative to the pages:
+/// the concept map, else the execution view, else its ownership tree.
+///
+/// Nodes on none of them are left out.
+pub fn node_pages(arch: &Arch, budget: Budget) -> HashMap<String, String> {
+    let mut pages = HashMap::new();
+    let on_map = view::shown_nodes(arch, budget);
+    let in_lanes = lanes::shown_nodes(arch);
+    let trees: HashSet<NodeId> = own::roots(arch).into_iter().collect();
+    for (id, node) in arch.nodes.iter().enumerate() {
+        let id = id as NodeId;
+        let page = if on_map.contains(&id) {
+            format!("index.html#node-{id}")
+        } else if in_lanes.contains(&id) {
+            format!("exec.html#node-{id}")
+        } else if trees.contains(&id) {
+            format!("own.html#{}", own::anchor(id))
+        } else {
+            continue;
+        };
+        pages.entry(node.path.clone()).or_insert(page);
+    }
+    pages
 }
 
 /// The first sentence of some docs, on one line.

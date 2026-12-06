@@ -13,6 +13,7 @@
         <nav class="crumbs">
             {% for crumb in crumbs %}{% if crumb.url %}<a href="{{ crumb.url }}">{{ crumb.name }}</a>{% else %}<span>{{ crumb.name }}</span>{% endif %}{% if not loop.last %}<span class="sep">/</span>{% endif %}{% endfor %}
         </nav>
+        {% if arch %}<a class="arch" href="{{ arch }}">architecture</a>{% endif %}
         <div class="search">
             <input id="search" type="search" placeholder="Search symbols and files" autocomplete="off" spellcheck="false">
             <ol id="search-results" hidden></ol>

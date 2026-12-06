@@ -65,6 +65,8 @@ pub struct Site<'a> {
     pub output: &'a Path,
     /// API docs generated alongside, to link symbols to.
     pub docs: Option<&'a Docs<'a>>,
+    /// Architecture pages generated alongside, to link symbols and the header to.
+    pub arch: Option<&'a crate::ArchLinks>,
 }
 
 struct Renderer<'a> {
@@ -304,6 +306,9 @@ impl<'a> Renderer<'a> {
         ctx.insert("workspace_name", &self.workspace_name);
         ctx.insert("crumbs", &crumbs);
         ctx.insert("title", components.last().copied().unwrap_or(&self.workspace_name));
+        if let Some(arch) = self.site.arch {
+            ctx.insert("arch", &format!("{root}{}system.html", arch.base_url));
+        }
         ctx
     }
 
@@ -622,6 +627,11 @@ impl<'a> Renderer<'a> {
         let package = symbol.scip.as_ref().map(|s| {
             if s.version.contains('/') { s.package.clone() } else { format!("{} {}", s.package, s.version) }
         });
+        let arch_url = self
+            .site
+            .arch
+            .filter(|_| symbol.def.is_some())
+            .and_then(|arch| arch.pages.get(&symbol.display_path()).map(|page| format!("{}{page}", arch.base_url)));
         let mut out = serde_json::Map::new();
         out.insert("p".to_string(), json!(symbol.display_path()));
         let optional = [
@@ -632,6 +642,7 @@ impl<'a> Renderer<'a> {
             ("def", def.map(|d| json!(d))),
             ("url", docs_url.map(|u| json!(u))),
             ("api", api_url.map(|u| json!(u))),
+            ("arch", arch_url.map(|u| json!(u))),
             ("refs", locations(&symbol.refs)),
             ("impls", locations(&symbol.impls)),
             ("imps", locations(&symbol.implementations)),

@@ -19,6 +19,8 @@ prints what changed since an earlier run; `--report` prints the ranked
 text report used for tuning. `rmx-arch.toml` at the workspace root hides
 items, names contexts, and names more entry points for call spines.
 `spine.html` (call spines) is the fifth page. All phases are implemented.
+`rustmax rmxdoc-browse` writes the same pages into `arch/`, linked to the
+API docs and the source browser beside them (see `code-browser.md`).
 
 
 ## Implementation notes

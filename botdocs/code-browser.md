@@ -81,6 +81,20 @@ The rest of this file is the original investigation and design.
   fields and methods are not linked. Impls are looked up by self type, then
   trait, in the impl's module, then by the one type of that name in the
   crate. Dev-dependencies and std (without `--std`) have no local docs.
+- `rmxdoc-browse` also writes the architecture pages (`rustmax arch`) into
+  `arch/`, unless given `--no-arch`. It analyzes from the browser's SCIP
+  index (`Prepared::scip_path`) but runs its own rustdoc pass with private
+  items. The three link to each other: arch nodes link to `../src/` and,
+  through `Prepared::doc_urls` (node path to the symbol's docs URL), to
+  `../api/`; arch pages link "docs and source" to the landing page; the
+  browser gets `rustmax_codebrowser::ArchLinks` from `arch::node_pages` and
+  writes an `arch` URL into the symbol data of each node shown on the concept
+  map, else in an execution lane, else with an ownership tree, used for an
+  "architecture" link in the hover card, and the header links to
+  `arch/system.html`. The arch pages select the box `#node-N` names.
+  Arch nodes and browser symbols are matched by display path, which both
+  take from the same SCIP index. API docs have no links into the
+  architecture.
 - rust-analyzer's symbol format differs between versions. The rustup
   component (1.97.1) writes crate-root items with no module descriptor and
   the crate root as `crate/`; the 2026 standalone release wrote `lib/`.

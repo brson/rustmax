@@ -6,12 +6,12 @@
 //! Owners sit above what they hold, implementors above their traits,
 //! and a trait above the traits adapted to it.
 
-use super::{Arch, EdgeKind, NodeId, Role};
+use super::{Arch, EdgeKind, Links, NodeId, Role};
 use crate::graph::{self, LayerEdge};
 use crate::highlight::escape;
 use rmx::prelude::*;
 use rmx::serde_json::{self, Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
 
@@ -63,15 +63,24 @@ struct Map {
 }
 
 /// Write the concept map page to `dir/index.html`.
-///
-/// `source_base`, if given, is the URL of a code browser site,
-/// relative to `dir`, to link nodes to their definitions.
-pub fn write(arch: &Arch, dir: &Path, budget: Budget, source_base: Option<&str>) -> AnyResult<()> {
+pub fn write(arch: &Arch, dir: &Path, budget: Budget, links: &Links) -> AnyResult<()> {
     let map = select(arch, budget);
-    let html = page(arch, &map, source_base);
+    let html = page(arch, &map, links);
     std::fs::create_dir_all(dir).with_context(|| format!("failed to create {}", dir.display()))?;
     let path = dir.join("index.html");
     std::fs::write(&path, html).with_context(|| format!("failed to write {}", path.display()))
+}
+
+/// The nodes with a box of their own on the concept map.
+pub(super) fn shown_nodes(arch: &Arch, budget: Budget) -> HashSet<NodeId> {
+    select(arch, budget)
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Node(id) => Some(*id),
+            Item::Family { .. } => None,
+        })
+        .collect()
 }
 
 fn select(arch: &Arch, budget: Budget) -> Map {
@@ -306,7 +315,8 @@ fn svg(arch: &Arch, map: &Map) -> String {
 }
 
 /// What the side panel shows for each item, as JSON for the page script.
-fn panel_data(arch: &Arch, map: &Map, source_base: Option<&str>) -> Value {
+fn panel_data(arch: &Arch, map: &Map, links: &Links) -> Value {
+    let source_base = links.source.as_deref();
     let shown: HashMap<NodeId, usize> = map
         .items
         .iter()
@@ -326,7 +336,7 @@ fn panel_data(arch: &Arch, map: &Map, source_base: Option<&str>) -> Value {
         .items
         .iter()
         .map(|item| match item {
-            Item::Node(id) => node_panel(arch, *id, &link, &href),
+            Item::Node(id) => node_panel(arch, *id, &link, &href, links),
             Item::Family { of, members } => {
                 let mut by_dir: BTreeMap<String, Vec<Value>> = BTreeMap::new();
                 for m in members {
@@ -357,6 +367,7 @@ pub(super) fn node_panel(
     id: NodeId,
     link: &dyn Fn(NodeId) -> Value,
     href: &dyn Fn(NodeId) -> Option<String>,
+    links: &Links,
 ) -> Value {
     let node = &arch.nodes[id as usize];
     let mut groups: Vec<Value> = Vec::new();
@@ -396,6 +407,8 @@ pub(super) fn node_panel(
     }
     let runs: Vec<&str> = node.contexts.iter().map(|c| arch.exec.contexts[*c as usize].name.as_str()).collect();
     json!({
+        "node": id,
+        "doc": links.docs.get(&node.path),
         "name": node.name,
         "path": node.path,
         "role": node.role.name(),
@@ -459,6 +472,8 @@ pub(super) struct Page<'a> {
     pub hint: &'a str,
     /// Panel data, one entry per box.
     pub items: &'a Value,
+    /// The site the pages are part of, linked from the header.
+    pub home: Option<&'a str>,
 }
 
 /// The workspace's name, for titles: the crate the others are named after.
@@ -485,7 +500,10 @@ pub(super) fn shell(arch: &Arch, page: Page) -> String {
         .iter()
         .map(|k| if *k == page.kind { format!("<b>{}</b>", k.title()) } else { format!(r#"<a href="{}">{}</a>"#, k.file(), k.title()) })
         .collect();
-    let nav = nav.join(" ");
+    let mut nav = nav.join(" ");
+    if let Some(home) = page.home {
+        nav = format!(r#"<a href="{}">docs and source</a> | {nav}"#, escape(home));
+    }
     let (zoom, panel, script) = if page.kind.is_map() {
         (
             r#"<span class="zoom"><button data-zoom="out" title="Zoom out">-</button><button data-zoom="fit" title="Fit to width">fit</button><button data-zoom="in" title="Zoom in">+</button></span>"#,
@@ -530,7 +548,8 @@ pub(super) fn shell(arch: &Arch, page: Page) -> String {
     )
 }
 
-fn page(arch: &Arch, map: &Map, source_base: Option<&str>) -> String {
+fn page(arch: &Arch, map: &Map, links: &Links) -> String {
+    let source_base = links.source.as_deref();
     let mut table = String::new();
     for node in arch.nodes.iter().filter(|n| matches!(n.role, Role::Trait | Role::Component | Role::Data)).take(150) {
         let name = match source_base {
@@ -586,7 +605,8 @@ fn page(arch: &Arch, map: &Map, source_base: Option<&str>) -> String {
             canvas: &svg(arch, map),
             footer: &footer,
             hint: "Select a box to see what it is and how it relates to the rest.",
-            items: &panel_data(arch, map, source_base),
+            home: links.home.as_deref(),
+            items: &panel_data(arch, map, links),
         },
     )
 }
@@ -681,7 +701,7 @@ mod tests {
         let mut arch = arch();
         arch.nodes[0].summary = Some("Ends </script> early.".to_string());
         let map = select(&arch, Budget::default());
-        let html = page(&arch, &map, None);
+        let html = page(&arch, &map, &Links::default());
         assert!(!html.contains("Ends </script>"));
     }
 }

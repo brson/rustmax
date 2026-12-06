@@ -101,7 +101,7 @@ enum CliCmd {
     /// Build a static cross-referenced source browser for a cargo workspace.
     Browse(CliCmdBrowse),
 
-    /// Generate API docs and a source browser for the current workspace, linked to each other.
+    /// Generate API docs, a source browser, and architecture pages for the current workspace, linked to each other.
     RmxdocBrowse(CliCmdRmxdocBrowse),
 
     /// Rank a workspace's abstractions and report how they relate. Needs the pinned nightly.
@@ -398,11 +398,14 @@ struct CliCmdRmxdoc {
 
 #[derive(clap::Args)]
 struct CliCmdRmxdocBrowse {
-    /// Output directory, with the docs in `api` and the browser in `src`.
+    /// Output directory, with the docs in `api`, the browser in `src`, and the architecture in `arch`.
     ///
     /// Defaults to `rmxdoc-browse` in the workspace's target directory.
     #[arg(short, long)]
     output: Option<std::path::PathBuf>,
+    /// Leave out the architecture pages, which need another rustdoc pass with private items.
+    #[arg(long)]
+    no_arch: bool,
     #[command(flatten)]
     selection: DocSelectionArgs,
     #[command(flatten)]
@@ -1058,7 +1061,33 @@ impl CliCmdRmxdocBrowse {
         doc_set.render_with_index(&index)?;
 
         let docs = rustmax_codebrowser::Docs { index: &index, base_url: "../api/".to_string() };
-        let stats = browser.render(Some(&docs))?;
+
+        // The architecture, from the browser's SCIP index, linked to the docs and the source,
+        // which link back to it.
+        let arch_links = if self.no_arch {
+            None
+        } else {
+            let arch_dir = output.join("arch");
+            let config = rustmax_codebrowser::arch::Config {
+                workspace: ".".into(),
+                scip: Some(browser.scip_path().to_path_buf()),
+            };
+            let arch = rustmax_codebrowser::arch::analyze(&config)?;
+            let paths: std::collections::HashSet<&str> = arch.nodes.iter().map(|n| n.path.as_str()).collect();
+            // The browser and the architecture are siblings, so the docs are at the same relative URLs.
+            let links = rustmax_codebrowser::arch::Links {
+                source: Some("../src/".to_string()),
+                docs: browser.doc_urls(&docs, &paths),
+                home: Some("../index.html".to_string()),
+            };
+            rustmax_codebrowser::arch::write_site_linked(&arch, &arch_dir, default(), &links)?;
+            println!("Wrote the architecture of {} nodes to {}.", arch.nodes.len(), arch_dir.display());
+            Some(rustmax_codebrowser::ArchLinks {
+                base_url: "../arch/".to_string(),
+                pages: rustmax_codebrowser::arch::node_pages(&arch, default()),
+            })
+        };
+        let stats = browser.render(Some(&docs), arch_links.as_ref())?;
         println!(
             "Wrote a browser of {} files, {} symbols ({} defined in the workspace).",
             stats.files, stats.symbols, stats.workspace_symbols,
@@ -1068,7 +1097,7 @@ impl CliCmdRmxdocBrowse {
             .filter(|name| doc_set.crates.contains_key(*name))
             .collect();
         let index_path = output.join("index.html");
-        std::fs::write(&index_path, rmxdoc_browse_index(&workspace_name(&browser), &crates))
+        std::fs::write(&index_path, rmxdoc_browse_index(&workspace_name(&browser), &crates, !self.no_arch))
             .with_context(|| format!("failed to write {}", index_path.display()))?;
         println!("Done. Open {}", index_path.display());
         Ok(())
@@ -1081,8 +1110,8 @@ fn workspace_name(browser: &rustmax_codebrowser::Prepared) -> String {
         .unwrap_or_else(|| "workspace".to_string())
 }
 
-/// The landing page of `rmxdoc-browse` output, linking each crate's docs and the source.
-fn rmxdoc_browse_index(workspace: &str, crates: &[&String]) -> String {
+/// The landing page of `rmxdoc-browse` output, linking each crate's docs, the source, and the architecture.
+fn rmxdoc_browse_index(workspace: &str, crates: &[&String], arch: bool) -> String {
     let escape = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
     let mut items = String::new();
     for name in crates {
@@ -1096,9 +1125,10 @@ fn rmxdoc_browse_index(workspace: &str, crates: &[&String]) -> String {
          <link rel=\"stylesheet\" href=\"api/rustmax-themes.css\">\n\
          <link rel=\"stylesheet\" href=\"api/rustdoc.css\">\n\
          </head>\n<body>\n<main>\n<h1>{workspace}</h1>\n\
-         <p><a href=\"src/index.html\">Source</a></p>\n\
+         <p><a href=\"src/index.html\">Source</a>{arch}</p>\n\
          <h2>API docs</h2>\n<ul>\n{items}</ul>\n</main>\n</body>\n</html>\n",
         workspace = escape(workspace),
+        arch = if arch { " | <a href=\"arch/system.html\">Architecture</a>" } else { "" },
     )
 }
 

@@ -8,7 +8,7 @@
 
 use super::exec::{Facts, Pos};
 use super::view::{self, Page, PageKind};
-use super::{Arch, NodeId, without_generics};
+use super::{Arch, Links, NodeId, without_generics};
 use crate::highlight::escape;
 use crate::index::{Index, SymId};
 use rmx::prelude::*;
@@ -337,13 +337,14 @@ impl Walker<'_, '_> {
 const OPEN_DEPTH: usize = 3;
 
 /// Write the call spines to `dir/spine.html`.
-pub fn write(arch: &Arch, dir: &Path, source_base: Option<&str>) -> AnyResult<()> {
-    let html = page(arch, source_base);
+pub fn write(arch: &Arch, dir: &Path, links: &Links) -> AnyResult<()> {
+    let html = page(arch, links);
     let path = dir.join("spine.html");
     std::fs::write(&path, html).with_context(|| format!("failed to write {}", path.display()))
 }
 
-fn page(arch: &Arch, source_base: Option<&str>) -> String {
+fn page(arch: &Arch, links: &Links) -> String {
+    let source_base = links.source.as_deref();
     let mut index = String::new();
     let mut out = String::new();
     for (i, spine) in arch.exec.spines.iter().enumerate() {
@@ -405,7 +406,7 @@ fn page(arch: &Arch, source_base: Option<&str>) -> String {
             canvas: &canvas,
             footer,
             hint: "",
-            items: &json!([]),
+            items: &json!([]), home: links.home.as_deref(),
         },
     )
 }

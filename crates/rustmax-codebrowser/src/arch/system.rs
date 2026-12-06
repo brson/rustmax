@@ -8,7 +8,7 @@
 //! with dependencies implied by others left undrawn.
 
 use super::view::{self, Page, PageKind};
-use super::{Arch, NodeId, Role};
+use super::{Arch, Links, NodeId, Role};
 use crate::graph::{self, LayerEdge};
 use crate::highlight::escape;
 use rmx::prelude::*;
@@ -49,9 +49,9 @@ pub(super) struct System {
 }
 
 /// Write the system map to `dir/system.html`.
-pub fn write(arch: &Arch, dir: &Path, source_base: Option<&str>) -> AnyResult<()> {
+pub fn write(arch: &Arch, dir: &Path, links: &Links) -> AnyResult<()> {
     let system = build(arch);
-    let html = page(arch, &system, source_base);
+    let html = page(arch, &system, links);
     let path = dir.join("system.html");
     std::fs::write(&path, html).with_context(|| format!("failed to write {}", path.display()))
 }
@@ -256,7 +256,8 @@ fn svg(arch: &Arch, system: &System) -> String {
     s
 }
 
-fn panel_data(arch: &Arch, system: &System, source_base: Option<&str>) -> Value {
+fn panel_data(arch: &Arch, system: &System, links: &Links) -> Value {
+    let source_base = links.source.as_deref();
     let href = |id: NodeId| {
         let node = &arch.nodes[id as usize];
         source_base.map(|base| format!("{base}{}.html#L{}", node.file, node.line + 1))
@@ -294,7 +295,7 @@ fn panel_data(arch: &Arch, system: &System, source_base: Option<&str>) -> Value 
     json!(items)
 }
 
-fn page(arch: &Arch, system: &System, source_base: Option<&str>) -> String {
+fn page(arch: &Arch, system: &System, links: &Links) -> String {
     let footer = r#"  <div class="legend">
     <span class="key"><i class="sw r-crate"></i>crate, with its leading exports</span>
     <span class="key"><svg width="44" height="12"><path class="e e-dep" d="M2 6H34" marker-end="url(#m-arrow)"/></svg>uses, labeled with the leading items used</span>
@@ -308,7 +309,8 @@ fn page(arch: &Arch, system: &System, source_base: Option<&str>) -> String {
             canvas: &svg(arch, system),
             footer,
             hint: "Select a crate to see what it exports, what it uses, and from whom.",
-            items: &panel_data(arch, system, source_base),
+            home: links.home.as_deref(),
+            items: &panel_data(arch, system, links),
         },
     )
 }

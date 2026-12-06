@@ -40,6 +40,10 @@
       meta.append(" · ");
       meta.append(item.href ? el("a", { href: item.href }, item.loc) : item.loc);
     }
+    if (item.doc) {
+      meta.append(" · ");
+      meta.append(el("a", { href: item.doc }, "docs"));
+    }
     panel.append(meta);
     if (item.summary) panel.append(el("p", {}, item.summary));
     if (item.tree) {
@@ -122,4 +126,14 @@
     });
   }
   fit();
+
+  // A link to `#node-N` selects the box of node `N`, if this page has one.
+  function selectFromHash() {
+    const m = /^#node-(\d+)$/.exec(window.location.hash);
+    if (!m) return;
+    const id = ITEMS.findIndex((item) => item.node === Number(m[1]));
+    if (id >= 0) select(id);
+  }
+  window.addEventListener("hashchange", selectFromHash);
+  selectFromHash();
 })();

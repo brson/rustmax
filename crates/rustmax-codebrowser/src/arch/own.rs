@@ -5,7 +5,7 @@
 //! A type already expanded in a tree is not expanded again, and traits are leaves.
 
 use super::view::{self, Page, PageKind};
-use super::{Arch, Field, NodeId, NodeKind, Role};
+use super::{Arch, Field, Links, NodeId, NodeKind, Role};
 use crate::highlight::escape;
 use rmx::prelude::*;
 use rmx::serde_json::json;
@@ -19,8 +19,8 @@ const MAX_DEPTH: usize = 6;
 const OPEN_DEPTH: usize = 2;
 
 /// Write the ownership trees to `dir/own.html`.
-pub fn write(arch: &Arch, dir: &Path, source_base: Option<&str>) -> AnyResult<()> {
-    let html = page(arch, source_base);
+pub fn write(arch: &Arch, dir: &Path, links: &Links) -> AnyResult<()> {
+    let html = page(arch, links);
     let path = dir.join("own.html");
     std::fs::write(&path, html).with_context(|| format!("failed to write {}", path.display()))
 }
@@ -159,7 +159,8 @@ impl Tree<'_> {
     }
 }
 
-fn page(arch: &Arch, source_base: Option<&str>) -> String {
+fn page(arch: &Arch, links: &Links) -> String {
+    let source_base = links.source.as_deref();
     let roots = roots(arch);
     let mut tree =
         Tree { arch, roots: roots.iter().copied().collect(), source_base, expanded: HashSet::new(), out: String::new() };
@@ -205,6 +206,6 @@ fn page(arch: &Arch, source_base: Option<&str>) -> String {
   </div>"#;
     view::shell(
         arch,
-        Page { kind: PageKind::Ownership, controls: "", canvas: &canvas, footer, hint: "", items: &json!([]) },
+        Page { kind: PageKind::Ownership, controls: "", canvas: &canvas, footer, hint: "", items: &json!([]) , home: links.home.as_deref()},
     )
 }

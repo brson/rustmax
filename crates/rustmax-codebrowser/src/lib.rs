@@ -27,11 +27,20 @@ mod summary;
 mod symbol;
 
 use rmx::prelude::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub use docs::Docs;
 pub use render::Stats;
+
+/// Architecture pages generated alongside the browser, to link symbols to.
+pub struct ArchLinks {
+    /// The architecture site's root, relative to the browser root, like `../arch/`.
+    pub base_url: String,
+    /// The page showing each node, by symbol path, relative to the architecture root,
+    /// from [`arch::node_pages`].
+    pub pages: HashMap<String, String>,
+}
 
 /// Options for building a browser site.
 #[derive(Debug, Clone)]
@@ -51,7 +60,7 @@ pub struct Config {
 /// Build the browser site, returning where it was written and what it contains.
 pub fn build(config: &Config) -> AnyResult<(PathBuf, Stats)> {
     let prepared = prepare(config)?;
-    let stats = prepared.render(None)?;
+    let stats = prepared.render(None, None)?;
     Ok((prepared.output, stats))
 }
 
@@ -61,6 +70,7 @@ pub fn build(config: &Config) -> AnyResult<(PathBuf, Stats)> {
 /// learn which files it has pages for before either is rendered.
 pub struct Prepared {
     metadata: metadata::Metadata,
+    scip_path: PathBuf,
     index: index::Index,
     files: Vec<files::SourceFile>,
     output: PathBuf,
@@ -90,7 +100,7 @@ pub fn prepare(config: &Config) -> AnyResult<Prepared> {
 
     let excludes = [output.clone(), metadata.target_directory.clone()];
     let files = files::walk(root, &excludes, &config.exclude)?;
-    Ok(Prepared { metadata, index, files, output })
+    Ok(Prepared { metadata, scip_path, index, files, output })
 }
 
 impl Prepared {
@@ -107,8 +117,29 @@ impl Prepared {
         self.files.iter().filter(|f| f.text.is_some()).map(|f| f.path.clone()).collect()
     }
 
-    /// Render the site, linking symbols to `docs` where they have them.
-    pub fn render(&self, docs: Option<&Docs>) -> AnyResult<Stats> {
+    /// The SCIP index the browser was built from.
+    pub fn scip_path(&self) -> &Path {
+        &self.scip_path
+    }
+
+    /// The URLs of the API docs of workspace symbols with the paths in `paths`,
+    /// relative to the browser root, by path.
+    pub fn doc_urls(&self, docs: &Docs, paths: &HashSet<&str>) -> HashMap<String, String> {
+        let mut urls = HashMap::new();
+        for symbol in self.index.symbols.iter().filter(|s| s.def.is_some()) {
+            let path = symbol.display_path();
+            if paths.contains(path.as_str())
+                && !urls.contains_key(&path)
+                && let Some(url) = symbol.scip.as_ref().and_then(|scip| docs.url(scip))
+            {
+                urls.insert(path, url);
+            }
+        }
+        urls
+    }
+
+    /// Render the site, linking symbols to `docs` and to `arch` where they have them.
+    pub fn render(&self, docs: Option<&Docs>, arch: Option<&ArchLinks>) -> AnyResult<Stats> {
         eprintln!("Rendering {} files to {}...", self.files.len(), self.output.display());
         if self.output.exists() {
             clear_output(&self.output)?;
@@ -119,6 +150,7 @@ impl Prepared {
             files: &self.files,
             output: &self.output,
             docs,
+            arch,
         };
         render::render(&site)
     }
