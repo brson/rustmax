@@ -71,11 +71,12 @@ lint:
     cargo clippy
     #cargo fmt --check
 
-build: doc-build
+# Build the site into docs/.
+doc: doc-build
 
-# The site as deployed to rustmax.net, with analytics.
-build-production: build
-    cargo run -p rustmax-cli --release -- add-analytics out
+# Build the site into docs/ for deployment, with analytics.
+doc-production: doc
+    cargo run -p rustmax-cli --release -- add-analytics docs
 
 maint-outdated:
     cargo outdated
@@ -97,14 +98,14 @@ maint-audit:
 
 
 doc-clean:
-    rm -rf out
+    rm -rf docs
 
 install-nightly:
     rustup toolchain install {{nightly}} --profile minimal --component rust-docs-json
 
 doc-api: install-nightly
-    rm -rf out/api
-    cargo run -p rustmax-cli --release -- rmxdoc -p rustmax --features rmx-profile-max --std -o out/api
+    rm -rf docs/api
+    cargo run -p rustmax-cli --release -- rmxdoc -p rustmax --features rmx-profile-max --std -o docs/api
 
 doc-book:
     rm -rf book/book
@@ -133,18 +134,18 @@ gen-search-corpus:
     node crates/rustmax-cli/tests/gen-search-corpus.js
 
 doc-www: doc-library export-search-index
-    cargo run -p rustmax-cli --release -- build-www out
-    cp work/search-index.json out/
+    cargo run -p rustmax-cli --release -- build-www docs
+    cp work/search-index.json docs/
 
 # Requires a built site; run after doc-api.
 doc-check-links:
     cargo run -p rustmax-cli --release -- validate-links
 
 doc-build: doc-www doc-api doc-book doc-library
-    mkdir -p out/book
-    cp -r book/book/* out/book/
-    mkdir -p out/library
-    cp -r work/library/* out/library/
+    mkdir -p docs/book
+    cp -r book/book/* docs/book/
+    mkdir -p docs/library
+    cp -r work/library/* docs/library/
     just doc-check-links
 
 publish_packages := "-p rustmax-macros -p rustmax -p rustmax-doctest -p rustmax-rustdoc -p rustmax-codebrowser -p rustmax-cli"

@@ -1,4 +1,4 @@
 target/
-out/
+docs/
 work/
 crates/rustmax-anthology/book/rendered/

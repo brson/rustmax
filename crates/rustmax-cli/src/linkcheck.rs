@@ -212,7 +212,7 @@ mod tests {
     /// Build a site and a linksubs file to check against it.
     fn fixture(pages: &[(&str, &str)], linksubs: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let site = dir.path().join("out");
+        let site = dir.path().join("docs");
 
         for (path, html) in pages {
             let full = site.join(path);
@@ -305,7 +305,7 @@ mod tests {
     /// Build a site and a search index to check against it.
     fn search_fixture(pages: &[&str], index: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let site = dir.path().join("out");
+        let site = dir.path().join("docs");
 
         for path in pages {
             let full = site.join(path);

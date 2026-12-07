@@ -23,7 +23,7 @@ Update the rustmax version in the project template
 Run `just test` to verify.
 Run the demoapp test suite to verify.
 Add release notes to src/posts.
-Run `just build`.
+Run `just doc`.
 
 
 
@@ -56,7 +56,7 @@ and try to resolve them.
 
 The build reports success whenever `index.html` is produced,
 so also check the output itself.
-`out/library` holds the previous build if `just doc-build` has been run,
+`docs/library` holds the previous build if `just doc-build` has been run,
 which makes it easy to compare page counts per book.
 Run `just doc-check-library-links` before and after;
 it reports broken links and anchors per book.

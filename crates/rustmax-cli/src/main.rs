@@ -266,14 +266,14 @@ struct CliCmdValidateLinks {
     search_index: String,
 
     /// Path to the built site.
-    #[arg(long, default_value = "out")]
+    #[arg(long, default_value = "docs")]
     site: String,
 }
 
 #[derive(clap::Args)]
 struct CliCmdAddAnalytics {
     /// Path to the built site.
-    #[arg(default_value = "out")]
+    #[arg(default_value = "docs")]
     site: String,
 }
 
@@ -302,7 +302,7 @@ struct CliCmdExportSearchIndex {
 #[derive(clap::Args)]
 struct CliCmdBuildWww {
     /// Output directory.
-    #[arg(default_value = "out")]
+    #[arg(default_value = "docs")]
     output: std::path::PathBuf,
 }
 
