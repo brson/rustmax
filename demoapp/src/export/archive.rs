@@ -112,7 +112,7 @@ fn append_tree<W: Write>(builder: &mut rmx::tar::Builder<W>, source: &Path, opti
         let name = options.prefix.join(relative);
 
         let mut header = Header::new_gnu();
-        header.set_metadata_in_mode(&entry.metadata()?, mode);
+        header.set_metadata_in_mode(&std::fs::symlink_metadata(entry.path())?, mode);
         if let Some(mtime) = options.mtime {
             header.set_mtime(mtime);
         }

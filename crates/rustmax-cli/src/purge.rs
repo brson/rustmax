@@ -280,7 +280,7 @@ fn freed_bytes(dir: &Path) -> AnyResult<u64> {
             continue;
         }
         #[cfg(unix)]
-        if std::os::unix::fs::MetadataExt::nlink(&meta) > 1 {
+        if walkdir::os::unix::MetadataExt::nlink(&meta) > 1 {
             continue;
         }
         bytes += meta.len();

@@ -12,4 +12,4 @@ rmx.path = "../rustmax"
 rmx.version = "0.0.15"
 rmx.package = "rustmax"
 rmx.features = ["rmx-profile-max"]
-pulldown-cmark.version = "0.12"
+pulldown-cmark.version = "0.13"

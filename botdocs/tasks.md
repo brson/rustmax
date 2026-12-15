@@ -85,7 +85,7 @@ The `just maint-outdated` rule may help.
 bindgen is held at 0.72 until rust-lang/rust-bindgen#3506 is fixed;
 recheck it each time this task runs.
 bindgen 0.73 accepts syn 2 or 3 and prettyplease 0.2 or 0.3
-as independent ranges (rust-lang/rust-bindgen#3506, open as of 2026-11-08).
+as independent ranges (rust-lang/rust-bindgen#3506, open as of 2026-12-15).
 A fresh resolve picks syn 3 with prettyplease 0.3 and works,
 but a lockfile that already has prettyplease 0.2 keeps it
 next to syn 3, and bindgen fails to compile
