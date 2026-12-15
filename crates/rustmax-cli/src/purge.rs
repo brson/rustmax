@@ -217,7 +217,11 @@ fn purge_profile(
     if build.exists() {
         for package in subdirs_strict(&build)? {
             let mut kept_any = false;
-            for unit in subdirs_strict(&package)? {
+            // Package directories may also hold files from build scripts that
+            // write outside `OUT_DIR`, like Slint's `OUT_DIR/../../SLINT_DEFAULT_STYLE.txt`,
+            // which was meant for the shared `build/` directory of cargo's old layout.
+            // They go with the package directory once all its units are purged.
+            for unit in subdirs(&package)? {
                 purge.units_total += 1;
                 let age = age_since(now, unit_last_used(&unit)?);
                 if age > max_age {
@@ -229,7 +233,7 @@ fn purge_profile(
                 }
             }
             if !kept_any && !dry_run {
-                fs::remove_dir(&package)
+                fs::remove_dir_all(&package)
                     .with_context(|| format!("removing {}", package.display()))?;
             }
         }
@@ -711,6 +715,25 @@ mod tests {
         let (tmp, profile) = build_dir();
         fs::create_dir_all(profile.join("build/serde-0123456789abcdef/out")).unwrap();
         assert!(purge_build_dir(tmp.path(), 2 * DAY, false, SystemTime::now()).is_err());
+    }
+
+    #[test]
+    fn keeps_build_script_files_in_package_dirs_with_their_units() {
+        let (tmp, profile) = build_dir();
+        let now = SystemTime::now();
+        let old = unit(&profile, "slint", "0123456789abcdef", now - 5 * DAY);
+        let style = profile.join("build/slint/SLINT_DEFAULT_STYLE.txt");
+        fs::write(&style, "fluent").unwrap();
+        let fresh = unit(&profile, "slint", "fedcba9876543210", now);
+
+        purge_build_dir(tmp.path(), 2 * DAY, false, now).unwrap();
+        assert!(!old.exists());
+        assert!(style.exists());
+
+        fs::remove_dir_all(fresh).unwrap();
+        unit(&profile, "slint", "fedcba9876543210", now - 5 * DAY);
+        purge_build_dir(tmp.path(), 2 * DAY, false, now).unwrap();
+        assert!(!profile.join("build/slint").exists());
     }
 
     #[test]
