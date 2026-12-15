@@ -54,7 +54,11 @@ pub fn run(max_age: Duration, dry_run: bool) -> AnyResult<()> {
     let build_dir = build_directory()?;
     let mut out = stdout();
     if !build_dir.exists() {
-        writeln!(out, "{} does not exist; nothing to purge", build_dir.display())?;
+        writeln!(
+            out,
+            "{} does not exist; nothing to purge",
+            build_dir.display()
+        )?;
         return Ok(());
     }
     #[cfg(target_os = "linux")]
@@ -71,7 +75,10 @@ fn build_directory() -> AnyResult<PathBuf> {
         .output()
         .context("failed to run `cargo metadata`")?;
     if !output.status.success() {
-        bail!("`cargo metadata` failed:\n{}", String::from_utf8_lossy(&output.stderr));
+        bail!(
+            "`cargo metadata` failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
     let metadata: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     let Some(dir) = metadata["build_directory"].as_str() else {
@@ -123,17 +130,26 @@ fn purge_build_dir(
     now: SystemTime,
 ) -> AnyResult<Vec<ProfileReport>> {
     if !build_dir.join("CACHEDIR.TAG").exists() {
-        bail!("{} has no CACHEDIR.TAG; not a cargo build directory", build_dir.display());
+        bail!(
+            "{} has no CACHEDIR.TAG; not a cargo build directory",
+            build_dir.display()
+        );
     }
 
     let mut reports = vec![];
     for profile in profile_dirs(build_dir)? {
         let Some(_locks) = lock_profile(&profile)? else {
-            reports.push(ProfileReport { profile, outcome: ProfileOutcome::Locked });
+            reports.push(ProfileReport {
+                profile,
+                outcome: ProfileOutcome::Locked,
+            });
             continue;
         };
         let purge = purge_profile(&profile, max_age, dry_run, now)?;
-        reports.push(ProfileReport { profile, outcome: ProfileOutcome::Purged(purge) });
+        reports.push(ProfileReport {
+            profile,
+            outcome: ProfileOutcome::Purged(purge),
+        });
     }
     Ok(reports)
 }
@@ -164,7 +180,10 @@ fn profile_dirs(build_dir: &Path) -> AnyResult<Vec<PathBuf>> {
             );
         }
         if !profile.join(".cargo-build-lock").exists() {
-            bail!("{} has no .cargo-build-lock; unknown build-dir layout", profile.display());
+            bail!(
+                "{} has no .cargo-build-lock; unknown build-dir layout",
+                profile.display()
+            );
         }
     }
     profiles.sort();
@@ -204,7 +223,9 @@ fn purge_profile(
                 purge.units_total += 1;
                 let age = age_since(now, unit_last_used(&unit)?);
                 if age > max_age {
-                    purge.purged.push(delete(&unit, PurgedKind::Unit, age, dry_run)?);
+                    purge
+                        .purged
+                        .push(delete(&unit, PurgedKind::Unit, age, dry_run)?);
                 } else {
                     kept_any = true;
                 }
@@ -222,7 +243,9 @@ fn purge_profile(
             purge.incremental_total += 1;
             let age = age_since(now, incremental_last_used(&cache)?);
             if age > max_age {
-                purge.purged.push(delete(&cache, PurgedKind::Incremental, age, dry_run)?);
+                purge
+                    .purged
+                    .push(delete(&cache, PurgedKind::Incremental, age, dry_run)?);
             }
         }
     }
@@ -237,18 +260,43 @@ fn purge_profile(
 fn unit_last_used(unit: &Path) -> AnyResult<SystemTime> {
     let name = file_name(unit);
     if name.len() != 16 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
-        bail!("{} is not a unit directory; unknown build-dir layout", unit.display());
-    }
-    let fingerprint = unit.join("fingerprint");
-    if !fingerprint.is_dir() {
-        bail!("{} has no fingerprint directory; unknown build-dir layout", unit.display());
+        bail!(
+            "{} is not a unit directory; unknown build-dir layout",
+            unit.display()
+        );
     }
     let mut last = fs::symlink_metadata(unit)?.modified()?;
+    let fingerprint = unit.join("fingerprint");
+    if !fingerprint.is_dir() {
+        if is_bare_doctest_unit(unit)? {
+            return Ok(last);
+        }
+        bail!(
+            "{} has no fingerprint directory; unknown build-dir layout",
+            unit.display()
+        );
+    }
     for entry in fs::read_dir(&fingerprint)? {
         let meta = entry?.metadata()?;
         last = last.max(meta.accessed()?).max(meta.modified()?);
     }
     Ok(last)
+}
+
+/// Whether a unit holds nothing but an empty `out/` directory.
+///
+/// Doctests share their unit directory with the crate's rustdoc unit.
+/// Cargo creates `out/` for them but never fingerprints them, since doctests always run,
+/// so `cargo test` without `cargo doc` leaves a unit like this.
+/// It holds no artifacts, so its mtime, from when it was created, is a fine age.
+fn is_bare_doctest_unit(unit: &Path) -> AnyResult<bool> {
+    let entries: Vec<_> = fs::read_dir(unit)?.collect::<Result<_, _>>()?;
+    let [out] = entries.as_slice() else {
+        return Ok(false);
+    };
+    Ok(out.file_name() == "out"
+        && out.file_type()?.is_dir()
+        && fs::read_dir(out.path())?.next().is_none())
 }
 
 /// The latest time an incremental cache was written.
@@ -265,7 +313,12 @@ fn delete(path: &Path, kind: PurgedKind, age: Duration, dry_run: bool) -> AnyRes
     if !dry_run {
         fs::remove_dir_all(path).with_context(|| format!("removing {}", path.display()))?;
     }
-    Ok(Purged { path: path.to_owned(), kind, age, bytes })
+    Ok(Purged {
+        path: path.to_owned(),
+        kind,
+        age,
+        bytes,
+    })
 }
 
 /// Bytes freed by deleting a directory tree.
@@ -311,7 +364,10 @@ fn subdirs_strict(dir: &Path) -> AnyResult<Vec<PathBuf>> {
     for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
         let entry = entry?;
         if !entry.file_type()?.is_dir() {
-            bail!("unexpected file {}; unknown build-dir layout", entry.path().display());
+            bail!(
+                "unexpected file {}; unknown build-dir layout",
+                entry.path().display()
+            );
         }
         dirs.push(entry.path());
     }
@@ -335,11 +391,16 @@ fn check_atime_enabled(build_dir: &Path) -> AnyResult<()> {
             let fields: Vec<&str> = line.split(' ').collect();
             let mount_point = PathBuf::from(unescape_mountinfo(fields.get(4)?));
             let options = *fields.get(5)?;
-            build_dir.starts_with(&mount_point).then_some((mount_point, options))
+            build_dir
+                .starts_with(&mount_point)
+                .then_some((mount_point, options))
         })
         .max_by_key(|(mount_point, _)| mount_point.components().count());
     let Some((mount_point, options)) = mount else {
-        bail!("no mount found for {} in /proc/self/mountinfo", build_dir.display());
+        bail!(
+            "no mount found for {} in /proc/self/mountinfo",
+            build_dir.display()
+        );
     };
     if options.split(',').any(|o| o == "noatime") {
         bail!(
@@ -392,18 +453,29 @@ fn print_reports(
     dry_run: bool,
 ) -> AnyResult<()> {
     if reports.is_empty() {
-        writeln!(out, "no profiles in {}; nothing to purge", build_dir.display())?;
+        writeln!(
+            out,
+            "no profiles in {}; nothing to purge",
+            build_dir.display()
+        )?;
         return Ok(());
     }
     let dim = || ColorSpec::new().set_dimmed(true).clone();
     let verb = if dry_run { "would purge" } else { "purged" };
     let mut total_bytes = 0;
     for report in reports {
-        let name = report.profile.strip_prefix(build_dir).unwrap_or(&report.profile);
+        let name = report
+            .profile
+            .strip_prefix(build_dir)
+            .unwrap_or(&report.profile);
         let purge = match &report.outcome {
             ProfileOutcome::Locked => {
                 out.set_color(ColorSpec::new().set_fg(Some(Color::Yellow)))?;
-                writeln!(out, "{}: skipped, a cargo process holds its lock", name.display())?;
+                writeln!(
+                    out,
+                    "{}: skipped, a cargo process holds its lock",
+                    name.display()
+                )?;
                 out.reset()?;
                 continue;
             }
@@ -412,15 +484,27 @@ fn print_reports(
 
         if dry_run {
             for purged in &purge.purged {
-                let path = purged.path.strip_prefix(&report.profile).unwrap_or(&purged.path);
+                let path = purged
+                    .path
+                    .strip_prefix(&report.profile)
+                    .unwrap_or(&purged.path);
                 write!(out, "  {}", path.display())?;
                 out.set_color(&dim())?;
-                writeln!(out, "  {} old, {}", format_age(purged.age), format_bytes(purged.bytes))?;
+                writeln!(
+                    out,
+                    "  {} old, {}",
+                    format_age(purged.age),
+                    format_bytes(purged.bytes)
+                )?;
                 out.reset()?;
             }
         }
 
-        let units = purge.purged.iter().filter(|p| p.kind == PurgedKind::Unit).count();
+        let units = purge
+            .purged
+            .iter()
+            .filter(|p| p.kind == PurgedKind::Unit)
+            .count();
         let incremental = purge.purged.len() - units;
         let bytes: u64 = purge.purged.iter().map(|p| p.bytes).sum();
         total_bytes += bytes;
@@ -478,7 +562,9 @@ mod tests {
     const DAY: Duration = Duration::from_secs(24 * 3600);
 
     fn set_times(path: &Path, accessed: SystemTime, modified: SystemTime) {
-        let times = FileTimes::new().set_accessed(accessed).set_modified(modified);
+        let times = FileTimes::new()
+            .set_accessed(accessed)
+            .set_modified(modified);
         File::open(path).unwrap().set_times(times).unwrap();
     }
 
@@ -489,7 +575,13 @@ mod tests {
         fs::create_dir_all(unit.join("out")).unwrap();
         fs::write(unit.join("fingerprint/lib-x"), "fp").unwrap();
         fs::write(unit.join("out/libx.rlib"), vec![0; 1000]).unwrap();
-        for path in ["fingerprint/lib-x", "out/libx.rlib", "fingerprint", "out", ""] {
+        for path in [
+            "fingerprint/lib-x",
+            "out/libx.rlib",
+            "fingerprint",
+            "out",
+            "",
+        ] {
             set_times(&unit.join(path), when, when);
         }
         unit
@@ -537,7 +629,10 @@ mod tests {
         assert_eq!(purge.purged.len(), 1);
         assert_eq!(purge.purged[0].bytes, 1002);
         assert!(!old.exists());
-        assert!(!profile.join("build/old").exists(), "empty package dir removed");
+        assert!(
+            !profile.join("build/old").exists(),
+            "empty package dir removed"
+        );
         assert!(fresh.exists());
     }
 
@@ -618,6 +713,31 @@ mod tests {
     fn rejects_unknown_unit_dirs() {
         let (tmp, profile) = build_dir();
         fs::create_dir_all(profile.join("build/serde-0123456789abcdef/out")).unwrap();
+        assert!(purge_build_dir(tmp.path(), 2 * DAY, false, SystemTime::now()).is_err());
+    }
+
+    #[test]
+    fn purges_bare_doctest_units_by_mtime() {
+        let (tmp, profile) = build_dir();
+        let now = SystemTime::now();
+        let old = profile.join("build/a/0123456789abcdef");
+        let fresh = profile.join("build/b/fedcba9876543210");
+        for (unit, when) in [(&old, now - 5 * DAY), (&fresh, now)] {
+            fs::create_dir_all(unit.join("out")).unwrap();
+            set_times(unit, when, when);
+        }
+
+        purge_build_dir(tmp.path(), 2 * DAY, false, now).unwrap();
+        assert!(!old.exists());
+        assert!(fresh.exists());
+    }
+
+    #[test]
+    fn rejects_unfingerprinted_units_with_artifacts() {
+        let (tmp, profile) = build_dir();
+        let unit = profile.join("build/a/0123456789abcdef");
+        fs::create_dir_all(unit.join("out")).unwrap();
+        fs::write(unit.join("out/liba.rlib"), "").unwrap();
         assert!(purge_build_dir(tmp.path(), 2 * DAY, false, SystemTime::now()).is_err());
     }
 
