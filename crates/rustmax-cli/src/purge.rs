@@ -129,13 +129,6 @@ fn purge_build_dir(
     dry_run: bool,
     now: SystemTime,
 ) -> AnyResult<Vec<ProfileReport>> {
-    if !build_dir.join("CACHEDIR.TAG").exists() {
-        bail!(
-            "{} has no CACHEDIR.TAG; not a cargo build directory",
-            build_dir.display()
-        );
-    }
-
     let mut reports = vec![];
     for profile in profile_dirs(build_dir)? {
         let Some(_locks) = lock_profile(&profile)? else {
@@ -157,6 +150,11 @@ fn purge_build_dir(
 /// Find profile directories, `<profile>/` or `<target-triple>/<profile>/`.
 ///
 /// A profile directory is one containing cargo's `.cargo-lock`.
+/// Other directories, such as tools' output under `target/`, are left alone.
+///
+/// This does not require the build directory's `CACHEDIR.TAG`:
+/// cargo writes it only when it creates the directory itself,
+/// so it is missing when something like `mkdir -p target/site` ran before the first build.
 fn profile_dirs(build_dir: &Path) -> AnyResult<Vec<PathBuf>> {
     let is_profile = |dir: &Path| dir.join(".cargo-lock").exists();
     let mut profiles = vec![];
@@ -589,7 +587,6 @@ mod tests {
 
     fn build_dir() -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
-        fs::write(tmp.path().join("CACHEDIR.TAG"), "").unwrap();
         let profile = tmp.path().join("debug");
         fs::create_dir_all(&profile).unwrap();
         for lock in LOCK_FILES {
@@ -742,9 +739,17 @@ mod tests {
     }
 
     #[test]
-    fn requires_cachedir_tag() {
-        let tmp = tempfile::tempdir().unwrap();
-        assert!(purge_build_dir(tmp.path(), 2 * DAY, false, SystemTime::now()).is_err());
+    fn ignores_non_cargo_dirs() {
+        let (tmp, _) = build_dir();
+        let site = tmp.path().join("site/code");
+        fs::create_dir_all(&site).unwrap();
+        fs::write(site.join("index.html"), "").unwrap();
+        set_times(&site, SystemTime::UNIX_EPOCH, SystemTime::UNIX_EPOCH);
+
+        let profiles = profile_dirs(tmp.path()).unwrap();
+        assert_eq!(profiles, vec![tmp.path().join("debug")]);
+        purge_build_dir(tmp.path(), 2 * DAY, false, SystemTime::now()).unwrap();
+        assert!(site.join("index.html").exists());
     }
 
     #[cfg(target_os = "linux")]
