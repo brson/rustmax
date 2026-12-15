@@ -10,6 +10,7 @@
 
 ## On deck
 
+- drop cargo-sweep
 - rustmax inspect
 - style guide
 - out-of-repo build
