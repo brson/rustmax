@@ -33,6 +33,7 @@ Commands:
   write-cargo-deny-config      Write deny.toml configuration file
   write-clippy-control-config  Write clippy-control.toml configuration file
   run-all-checks               Run all code quality checks
+  purge                        Delete build artifacts that cargo has not used recently
   help                         Print this message or the help of the given subcommand(s)
 
 Options:

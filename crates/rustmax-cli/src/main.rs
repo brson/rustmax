@@ -7,6 +7,7 @@ mod library_gen;
 mod library_linkcheck;
 mod linkcheck;
 mod moldman;
+mod purge;
 mod rmxbook;
 mod rmxdoc;
 mod rustc_lints;
@@ -95,6 +96,9 @@ enum CliCmd {
     /// Run all code quality checks.
     RunAllChecks(CliCmdRunAllChecks),
 
+    /// Delete build artifacts that cargo has not used recently.
+    Purge(CliCmdPurge),
+
     /// Generate HTML API docs for the current workspace with rustmax's rustdoc renderer.
     Rmxdoc(CliCmdRmxdoc),
 
@@ -165,6 +169,19 @@ struct CliCmdUninstallTool {
 #[derive(clap::Args)]
 struct CliCmdToolStatus {
     tool: Tool,
+}
+
+#[derive(clap::Args)]
+struct CliCmdPurge {
+    /// Delete artifacts unused for longer than this, in hours, days or weeks: `36h`, `2d`, `1w`.
+    ///
+    /// Ages much under two days may delete artifacts still in use,
+    /// since filesystems mounted `relatime` record reads only about once a day.
+    #[arg(long, default_value = "2d", value_parser = purge::parse_age)]
+    age: std::time::Duration,
+    /// List what would be deleted without deleting anything.
+    #[arg(short = 'n', long)]
+    dry_run: bool,
 }
 
 #[derive(clap::Args)]
@@ -504,6 +521,7 @@ impl CliOpts {
             CliCmd::WriteClippyControlConfig(cmd) => cmd.run(),
 
             CliCmd::RunAllChecks(cmd) => cmd.run(),
+            CliCmd::Purge(cmd) => cmd.run(),
             CliCmd::Rmxdoc(cmd) => cmd.run(),
             CliCmd::Browse(cmd) => cmd.run(),
             CliCmd::RmxdocBrowse(cmd) => cmd.run(),
@@ -847,6 +865,12 @@ impl CliCmdSummarizeTopics {
         let index = topics::TopicIndex::load(path)?;
         index.print_summary(self.verbose);
         Ok(())
+    }
+}
+
+impl CliCmdPurge {
+    fn run(&self) -> AnyResult<()> {
+        purge::run(self.age, self.dry_run)
     }
 }
 
