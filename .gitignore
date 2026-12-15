@@ -2,3 +2,4 @@ target/
 docs/
 work/
 crates/rustmax-anthology/book/rendered/
+out/
