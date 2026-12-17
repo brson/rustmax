@@ -36,6 +36,7 @@
 
 **Collections:**
 [create a fast `HashMap`](#-create-a-fast-hashmap) ·
+[calculate a fast hash with a stable algorithm](#-calculate-a-fast-hash-with-a-stable-algorithm) ·
 [convert from slices to fixed-length arrays](#-convert-from-slices-to-fixed-length-arrays) ·
 [Implement an `impl Iterator` with `todo!`](#-implement-an-impl-iterator-with-todo)
 
@@ -481,6 +482,36 @@ For error types, `anyhow` automatically captures backtraces when the `backtrace`
 ## Collections
 
 ### … create a fast `HashMap`?
+
+### … calculate a fast hash with a stable algorithm?
+
+Use [`xxhash_rust::xxh3::xxh3_64`] when a non-cryptographic hash
+must be the same across runs, platforms, Rust versions and crate versions,
+for example a cache key or content fingerprint written to disk.
+Its output format is fixed by the xxHash specification.
+The hashers in `std`, `ahash` and `rustc-hash` make no such guarantee.
+
+Hash bytes you encoded yourself, not values fed through the `Hash` trait,
+whose output depends on byte order, pointer width and the Rust version:
+
+```rust
+use xxhash_rust::xxh3::xxh3_64;
+
+let id: u32 = 7;
+let name = "widget";
+
+let mut bytes = Vec::new();
+bytes.extend_from_slice(&id.to_le_bytes());
+bytes.extend_from_slice(name.as_bytes());
+let hash: u64 = xxh3_64(&bytes);
+```
+
+Use [`xxhash_rust::xxh3::Xxh3Default`] to hash incrementally,
+and [`blake3`] if an attacker might choose the input.
+
+[`xxhash_rust::xxh3::xxh3_64`]: https://docs.rs/xxhash-rust/latest/xxhash_rust/xxh3/fn.xxh3_64.html
+[`xxhash_rust::xxh3::Xxh3Default`]: https://docs.rs/xxhash-rust/latest/xxhash_rust/xxh3/struct.Xxh3Default.html
+[`blake3`]: https://docs.rs/blake3
 
 ### … convert from slices to fixed-length arrays?
 
