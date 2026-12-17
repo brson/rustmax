@@ -830,6 +830,13 @@ pub mod xshell {
     pub use ::xshell::*;
 }
 
+#[cfg(feature = "xxhash-rust")]
+pub mod xxhash_rust {
+    #![doc = include_str!("../doc-src/crate-xxhash-rust.md")]
+
+    pub use ::xxhash_rust::*;
+}
+
 #[cfg(feature = "zip")]
 pub mod zip {
     #![doc = include_str!("../doc-src/crate-zip.md")]

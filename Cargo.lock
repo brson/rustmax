@@ -3481,6 +3481,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "xshell",
+ "xxhash-rust",
  "zip",
 ]
 

@@ -338,6 +338,12 @@ aliases = ["FxHash", "FxHasher", "FxHashMap", "FxHashSet", "fast hash", "determi
 category = "crate"
 brief = "Fast non-cryptographic hash function used by rustc"
 
+[topics.xxhash-rust]
+name = "xxhash-rust"
+aliases = ["xxHash", "XXH3", "xxh3_64", "xxh3_128", "stable hash", "portable hash", "fingerprint", "checksum", "fnv"]
+category = "crate"
+brief = "XXH3 non-cryptographic hash function with a stable output format"
+
 [topics.bytes]
 name = "bytes"
 aliases = ["byte buffers", "Bytes", "BytesMut", "buffer", "zero-copy", "Buf", "BufMut"]

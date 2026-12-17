@@ -404,6 +404,11 @@
             maintainer: "matklad",
         },
         {
+            name: "xxhash-rust",
+            category: "collections",
+            short_desc: "The XXH3 non-cryptographic hash function, with a stable output format",
+        },
+        {
             name: "zip",
             category: "encoding",
             short_desc: "Read and write ZIP archives",

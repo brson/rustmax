@@ -48,6 +48,28 @@
     "crate::ahash":
     "api/rustmax/ahash/index.html",
 
+    // xxhash-rust
+    "crate::xxhash_rust::xxh3":
+    "api/xxhash_rust/xxh3/index.html",
+    "crate::xxhash_rust::xxh3::xxh3_64":
+    "api/xxhash_rust/xxh3/fn.xxh3_64.html",
+    "crate::xxhash_rust::xxh3::xxh3_128":
+    "api/xxhash_rust/xxh3/fn.xxh3_128.html",
+    "crate::xxhash_rust::xxh3::xxh3_64_with_seed":
+    "api/xxhash_rust/xxh3/fn.xxh3_64_with_seed.html",
+    "crate::xxhash_rust::xxh3::Xxh3Default":
+    "api/xxhash_rust/xxh3/struct.Xxh3Default.html",
+    "crate::xxhash_rust::xxh3::Xxh3":
+    "api/xxhash_rust/xxh3/struct.Xxh3.html",
+    "crate::xxhash_rust::xxh3::Xxh3Builder":
+    "api/xxhash_rust/xxh3/struct.Xxh3Builder.html",
+    "crate::std::hash::Hash":
+    "api/core/hash/trait.Hash.html",
+    "crate::rustc_hash":
+    "api/rustmax/rustc_hash/index.html",
+    "crate::blake3":
+    "api/rustmax/blake3/index.html",
+
     // anyhow
     "crate::thiserror":
     "api/rustmax/thiserror/index.html",
@@ -818,6 +840,10 @@
     "https://en.wikipedia.org/wiki/AES_instruction_set",
     "https://docs.rs/hashbrown":
     "https://docs.rs/hashbrown",
+
+    // xxhash-rust (external links)
+    "https://xxhash.com":
+    "https://xxhash.com",
 
     // log (external links)
     "https://docs.rs/simplelog":

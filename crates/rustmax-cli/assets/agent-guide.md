@@ -210,7 +210,7 @@ of crates:
 
 - `rmx-profile-no-std`: no_std crates using `alloc`, including anyhow,
   serde, serde_json, toml, rand, itertools, log, parsing (nom),
-  hashing (blake3, sha2, ahash, rustc-hash) and dates (jiff, chrono).
+  hashing (blake3, sha2, ahash, rustc-hash, xxhash-rust) and dates (jiff, chrono).
 - `rmx-profile-portable`: everything above plus clap, rayon, regex,
   tempfile, thiserror, env_logger, url, walkdir, flate2, tar and
   others. Compiles for WASM and musl. The default choice for new

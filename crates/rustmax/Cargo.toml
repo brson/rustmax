@@ -60,6 +60,7 @@ rmx-crates-no-std = [
   "serde_json",
   "sha2",
   "toml",
+  "xxhash-rust",
 ]
 
 rmx-crates-portable = [
@@ -244,6 +245,7 @@ rmx-feature-std-portable = [
   "serde_json?/std",
   "wasm-bindgen?/std",
   "wasm-bindgen-futures?/std",
+  "xxhash-rust?/std",
 ]
 
 rmx-feature-std = [
@@ -283,6 +285,7 @@ rmx-feature-std = [
   "serde_json?/std",
   "wasm-bindgen?/std",
   "wasm-bindgen-futures?/std",
+  "xxhash-rust?/std",
 ]
 
 rmx-feature-default-portable = [
@@ -517,6 +520,7 @@ walkdir = { version = "3.1.1", optional = true, default-features = false }
 wasm-bindgen = { version = "0.2.129", optional = true, default-features = false }
 wasm-bindgen-futures = { version = "0.4.79", optional = true, default-features = false }
 xshell = { version = "0.2.7", optional = true, default-features = false }
+xxhash-rust = { version = "0.8.21", optional = true, default-features = false, features = ["xxh3"] }
 zip = { version = "9.0", optional = true, default-features = false }
 
 

@@ -109,7 +109,7 @@ assert_eq!(port, 8080);
 | Category | Crates |
 | --- | --- |
 | errors and logging | [`anyhow`], [`env_logger`], [`log`], [`thiserror`] |
-| collections | [`ahash`], [`bitflags`], [`bytes`], [`itertools`], [`rustc-hash`](rustc_hash) |
+| collections | [`ahash`], [`bitflags`], [`bytes`], [`itertools`], [`rustc-hash`](rustc_hash), [`xxhash-rust`](xxhash_rust) |
 | numerics and random numbers | [`libm`], [`num_bigint`], [`rand`], [`rand_chacha`], [`rand_pcg`] |
 | serialization | [`json5`], [`serde`], [`serde_json`], [`toml`] |
 | encoding and compression | [`base64`], [`flate2`], [`hex`], [`tar`], [`zip`] |
@@ -232,6 +232,7 @@ Also enables
 - [`serde_json`] - JSON serialization / deserialization with [`serde`].
 - [`sha2`] - The SHA2 cryptographic hash functions.
 - [`toml`] - TOML serialization / deserialization with `serde`.
+- [`xxhash-rust`](xxhash_rust) - The XXH3 non-cryptographic hash function, with a stable output format.
 
 
 ### Profile: `rmx-profile-portable`
