@@ -47,6 +47,10 @@ test-rustdoc:
 test-musl:
     cargo check -p rustmax --target x86_64-unknown-linux-musl --features rmx-profile-portable
 
+# The no-std profile must build on a target that has no std.
+test-no-std:
+    cargo check -p rustmax --target thumbv7em-none-eabihf --features rmx-profile-no-std
+
 # The portable profile must build a wasm module that imports nothing.
 test-wasm:
     cargo build -p rustmax-wasm-test --target wasm32-unknown-unknown
@@ -61,7 +65,7 @@ test-min-version-build: maint-lock-minimum-versions
 test-demoapp:
     cd demoapp && cargo test
 
-test-ci-linux: test test-musl test-wasm test-demoapp
+test-ci-linux: test test-musl test-no-std test-wasm test-demoapp
 
 test-ci-win: test
 
