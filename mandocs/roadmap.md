@@ -10,6 +10,7 @@
 
 ## On deck
 
+- how-do-i.md
 - drop cargo-sweep
 - rustmax inspect
 - style guide
