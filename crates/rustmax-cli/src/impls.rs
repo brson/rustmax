@@ -110,10 +110,6 @@ impl Tool {
                 display_name: "cargo-outdated",
                 impl_complete: true,
             },
-            CargoSweep => ToolAttrs {
-                display_name: "cargo-sweep",
-                impl_complete: true,
-            },
 
             /* non-plugin cargo programs */
             BasicHttpServer => ToolAttrs {
@@ -193,10 +189,6 @@ impl Tool {
             CargoEdit => "cargo-edit",
             CargoGenerate => "cargo-generate",
             CargoOutdated => "cargo-outdated",
-            // `cargo-sweep` keeps no state outside the `target` directories it cleans:
-            // the `--stamp` timestamp file lives in the project being swept,
-            // so there is nothing to remove on uninstall.
-            CargoSweep => "cargo-sweep",
             BasicHttpServer => "basic-http-server",
             DuDust => "du-dust",
             FdFind => "fd-find",

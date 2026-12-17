@@ -42,7 +42,7 @@ But there are significant downsides still:
    still requires a direct dependency. See [Macros](#macros).
 3. Disk usage. Lots of deps to download and upgrade and build and rebuild
    even for tiny projects. I run `cargo clean` and `cargo clean-all` a lot.
-   I also find `cargo sweep` useful.
+   `rustmax purge` deletes build artifacts that cargo has not used recently.
 
 [`mostly-unused`]: https://doc.rust-lang.org/beta/unstable-book/compiler-flags/hint-mostly-unused.html
 
