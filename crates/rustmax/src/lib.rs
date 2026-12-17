@@ -43,8 +43,18 @@ pub mod prelude {
     #[cfg(feature = "log")]
     pub use ::log::{debug, error, info, trace, warn};
 
-    #[cfg(all(feature = "futures", feature = "rmx-feature-default"))]
-    pub use ::futures::{executor::block_on, future::Either};
+    #[cfg(feature = "futures")]
+    pub use ::futures::future::Either;
+
+    // Both default feature sets enable `futures/executor`.
+    #[cfg(all(
+        feature = "futures",
+        any(
+            feature = "rmx-feature-default",
+            feature = "rmx-feature-default-portable"
+        )
+    ))]
+    pub use ::futures::executor::block_on;
 
     #[cfg(feature = "itertools")]
     pub use ::itertools::Itertools as _;
