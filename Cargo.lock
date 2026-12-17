@@ -3404,7 +3404,7 @@ dependencies = [
 
 [[package]]
 name = "rustmax"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "ahash",
  "anyhow",
@@ -3487,7 +3487,7 @@ dependencies = [
 
 [[package]]
 name = "rustmax-anthology"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "clap",
  "html2md",
@@ -3498,7 +3498,7 @@ dependencies = [
 
 [[package]]
 name = "rustmax-cli"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "comrak 1.4.0",
  "enum-iterator",
@@ -3516,7 +3516,7 @@ dependencies = [
 
 [[package]]
 name = "rustmax-codebrowser"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "proc-macro2",
  "protobuf",
@@ -3530,7 +3530,7 @@ dependencies = [
 
 [[package]]
 name = "rustmax-doctest"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "pulldown-cmark",
  "rustmax",
@@ -3538,7 +3538,7 @@ dependencies = [
 
 [[package]]
 name = "rustmax-macros"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3547,7 +3547,7 @@ dependencies = [
 
 [[package]]
 name = "rustmax-macros-test"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "rustmax",
  "thiserror 2.0.21",
@@ -3555,7 +3555,7 @@ dependencies = [
 
 [[package]]
 name = "rustmax-rustdoc"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "comrak 1.4.0",
  "include_dir",
@@ -3570,7 +3570,7 @@ dependencies = [
 
 [[package]]
 name = "rustmax-wasm-test"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "rustmax",
 ]

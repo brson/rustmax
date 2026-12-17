@@ -62,7 +62,7 @@ add it to your `Cargo.toml` with a profile enabled:
 ```toml
 [dependencies]
 rmx.package = "rustmax"
-rmx.version = "0.0.15"
+rmx.version = "0.0.16"
 rmx.features = [
   "rmx-profile-portable",
 ]
@@ -73,7 +73,7 @@ Or if using a workspace, define the dependency in your workspace `Cargo.toml`:
 ```toml
 [workspace.dependencies]
 rmx.package = "rustmax"
-rmx.version = "0.0.15"
+rmx.version = "0.0.16"
 rmx.features = [
   "rmx-profile-portable",
 ]
@@ -308,12 +308,12 @@ with [`rmx-profile-portable`] or another profile for the rest:
 ```toml
 [dependencies]
 rmx.package = "rustmax"
-rmx.version = "0.0.15"
+rmx.version = "0.0.16"
 rmx.features = ["rmx-profile-portable"]
 
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
 rmx.package = "rustmax"
-rmx.version = "0.0.15"
+rmx.version = "0.0.16"
 rmx.features = ["rmx-profile-web"]
 ```
 
@@ -665,7 +665,7 @@ Add the crate alongside `rustmax`:
 ```toml
 [dependencies]
 rmx.package = "rustmax"
-rmx.version = "0.0.15"
+rmx.version = "0.0.16"
 rmx.features = ["rmx-profile-portable"]
 
 thiserror = "2"

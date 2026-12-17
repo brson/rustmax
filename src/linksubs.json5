@@ -624,7 +624,7 @@
     "crate::hyper_util::rt::TokioIo":
     "api/hyper_util/rt/tokio/struct.TokioIo.html",
     "crate::hyper_util::rt::TokioExecutor":
-    "api/hyper_util/rt/tokio/struct.TokioExecutor.html",
+    "api/hyper_util/rt/struct.TokioExecutor.html",
     "crate::hyper_util::client::legacy::Client":
     "api/hyper_util/client/legacy/struct.Client.html",
     "crate::hyper_util::server::conn::auto::Builder":

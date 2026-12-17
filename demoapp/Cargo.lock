@@ -1077,7 +1077,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "folio"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "rustmax",
 ]
@@ -3043,7 +3043,7 @@ dependencies = [
 
 [[package]]
 name = "rustmax"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "ahash",
  "anyhow",
@@ -3120,12 +3120,13 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "xshell",
+ "xxhash-rust",
  "zip",
 ]
 
 [[package]]
 name = "rustmax-macros"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",

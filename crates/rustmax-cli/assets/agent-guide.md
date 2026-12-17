@@ -1,7 +1,7 @@
 # Rustmax for coding agents
 
 This guide is for coding agents working in a Rust project that uses
-`rustmax`. It describes rustmax 0.0.15. The same text is printed by
+`rustmax`. It describes rustmax 0.0.16. The same text is printed by
 `rustmax agents` and published at <https://rustmax.net/agent-guide.md>.
 
 `rustmax` is a single crate that re-exports a curated set of
@@ -22,7 +22,7 @@ The workspace `Cargo.toml` declares it, usually renamed to `rmx`:
 ```toml
 [workspace.dependencies]
 rmx.package = "rustmax"
-rmx.version = "0.0.15"
+rmx.version = "0.0.16"
 rmx.features = [
   "rmx-profile-portable",
 ]
@@ -295,6 +295,16 @@ Known renames that agents get wrong:
   `ResolvedReference::new`. `SyntaxHighlighterAdapter` methods take a
   `&SyntaxHighlightMeta` (with a non-optional `lang`) and a `BTreeMap`
   of attributes.
+- walkdir 3 and later (rustmax 0.0.16 and later): `DirEntry::metadata`
+  returns walkdir's own `Metadata`, which does not convert to
+  `std::fs::Metadata`; its platform extensions are
+  `walkdir::os::unix::MetadataExt` and friends. Where an API needs std's
+  type, call `std::fs::symlink_metadata(entry.path())`.
+  `walkdir::Result` is gone; use `Result<T, walkdir::Error>`.
+- itertools 0.16 and later (rustmax 0.0.16 and later):
+  `position_{min,max,minmax}_by_key` pass the key closure its item by
+  value, and `fold_while` and `while_some` are deprecated in favor of
+  `try_fold` and `map_while`.
 
 ### Looking up APIs
 
