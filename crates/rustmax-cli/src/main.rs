@@ -1045,7 +1045,10 @@ impl CliCmdRmxdoc {
                         .output_dir(output.clone());
                     println!("Rendering to {}...", output.display());
                     doc.render()?;
-                    println!("Done. Open {}/index.html to view.", output.display());
+                    let crate_name = doc.krate.index.get(&doc.krate.root)
+                        .and_then(|root| root.name.as_deref())
+                        .expect("the crate root has a name");
+                    println!("Done. Open {} to view.", output.join(crate_name).join("index.html").display());
                     Ok(())
                 }
             }
