@@ -3,14 +3,12 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::{self, Write};
-use std::sync::LazyLock;
+use std::sync::Arc;
 
-use rmx::regex::Regex;
-
-use comrak::{markdown_to_html_with_plugins, Arena, Options};
+use comrak::{markdown_to_html_with_plugins, Arena, Options, ResolvedReference};
 use comrak::adapters::{SyntaxHighlightMeta, SyntaxHighlighterAdapter};
 use comrak::nodes::NodeValue;
-use comrak::options::Plugins;
+use comrak::options::{BrokenLinkReference, Plugins};
 use rustdoc_types::ItemKind;
 
 use super::highlight::Highlighter;
@@ -35,6 +33,10 @@ pub fn render_markdown(md: &str, highlighter: &Highlighter) -> String {
 ///
 /// `pre_resolved_links` maps link text to pre-resolved URLs from the item's
 /// rustdoc JSON `links` field. These take priority over global index resolution.
+///
+/// Like rustdoc, shortcut and reference links with no matching reference
+/// definition, `` [`Vec`] `` or `[text][Vec]`, are offered to the resolver.
+/// One that does not resolve stays text, brackets included.
 pub fn render_markdown_with_links(
     md: &str,
     highlighter: &Highlighter,
@@ -47,29 +49,41 @@ pub fn render_markdown_with_links(
         return render_markdown(md, highlighter);
     };
 
-    // Preprocess: convert rustdoc shortcut links to explicit markdown links.
-    let processed = preprocess_shortcut_links(md);
+    let resolve_label = |reference: BrokenLinkReference| {
+        let url = resolve_link_label(reference.original, pre_resolved_links, index, current_crate, current_depth)?;
+        Some(ResolvedReference::new(url, ""))
+    };
 
-    // Parse to AST.
     let arena = Arena::new();
-    let options = markdown_options();
-    let root = comrak::parse_document(&arena, &processed, &options);
+    let mut options = markdown_options();
+    options.parse.broken_link_callback = Some(Arc::new(resolve_label));
+    let root = comrak::parse_document(&arena, md, &options);
 
-    // Walk AST and resolve intra-doc links.
+    // Resolve the destinations of inline links and reference definitions.
+    let mut unresolved = Vec::new();
     for node in root.descendants() {
         let mut data = node.data.borrow_mut();
-        if let NodeValue::Link(ref mut link) = data.value {
-            // Check pre-resolved links first (from rustdoc's links field).
-            if let Some(url) = pre_resolved_links.get(&link.url) {
-                link.url = url.clone();
-            } else if is_rust_path(&link.url) {
-                if let Some(resolved) = resolve_rust_path(&link.url, index, current_crate, current_depth) {
-                    link.url = resolved;
-                } else {
+        let NodeValue::Link(ref mut link) = data.value else { continue };
+        if let Some(url) = pre_resolved_links.get(&link.url) {
+            link.url = url.clone();
+        } else if let Some(path) = intra_doc_path(&link.url) {
+            match resolve_rust_path(&path, index, current_crate, current_depth) {
+                Some(resolved) => link.url = resolved,
+                None => {
                     eprintln!("warning: unresolved intra-doc link: {}", link.url);
+                    unresolved.push(node);
                 }
             }
         }
+    }
+
+    // An unresolved intra-doc link would be a dead link; keep its text instead.
+    for node in unresolved {
+        let children: Vec<_> = node.children().collect();
+        for child in children {
+            node.insert_before(child);
+        }
+        node.detach();
     }
 
     // Render to HTML with syntax highlighting.
@@ -80,6 +94,49 @@ pub fn render_markdown_with_links(
     let mut html = String::new();
     comrak::format_html_with_plugins(root, &options, &mut html, &plugins).unwrap();
     html
+}
+
+/// Resolve the label of a shortcut or reference link that has no reference definition.
+///
+/// Labels in rustdoc's own `links` map resolve to it. Others resolve through
+/// the global index only when in backticks, `` [`Vec`] ``, since a plain
+/// `[x]` is as likely prose as a link.
+fn resolve_link_label(
+    label: &str,
+    pre_resolved_links: &HashMap<String, String>,
+    index: &GlobalItemIndex,
+    current_crate: &str,
+    current_depth: usize,
+) -> Option<String> {
+    let unticked = label.trim_matches('`');
+    if let Some(url) = pre_resolved_links.get(unticked) {
+        return Some(url.clone());
+    }
+    if unticked.len() == label.len() {
+        return None;
+    }
+    let path = intra_doc_path(unticked)?;
+    let resolved = resolve_rust_path(&path, index, current_crate, current_depth);
+    if resolved.is_none() {
+        eprintln!("warning: unresolved intra-doc link: {label}");
+    }
+    resolved
+}
+
+/// The path an intra-doc link names, if the link names one rather than a URL.
+///
+/// The suffixes rustdoc accepts as disambiguators, `()` for a function and `!`
+/// for a macro, become the equivalent prefixes, `fn@` and `macro@`.
+fn intra_doc_path(link: &str) -> Option<Cow<'_, str>> {
+    let link = link.trim();
+    let path = if let Some(path) = link.strip_suffix("()") {
+        Cow::Owned(format!("fn@{path}"))
+    } else if let Some(path) = link.strip_suffix('!') {
+        Cow::Owned(format!("macro@{path}"))
+    } else {
+        Cow::Borrowed(link)
+    };
+    is_rust_path(&path).then_some(path)
 }
 
 /// Create standard markdown options.
@@ -93,72 +150,6 @@ fn markdown_options() -> Options<'static> {
     options.extension.header_id_prefix = Some("".to_string());
     options.render.r#unsafe = true;
     options
-}
-
-/// Reference definitions at the start of a line: ``[`Label`]: url``.
-///
-/// Backticked and plain labels are matched separately because the regex crate
-/// has no backreferences.
-static REF_DEF_BACKTICK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?m)^\s*\[`([^`]+)`\]:\s*"#).unwrap());
-
-static REF_DEF_PLAIN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?m)^\s*\[([^\]`]+)\]:\s*"#).unwrap());
-
-/// A rustdoc shortcut link such as ``[`path::to::Item`]``.
-///
-/// A trailing `(` or `[` is checked by the caller rather than here.
-static SHORTCUT_LINK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\[`((?:::)?[a-zA-Z_][a-zA-Z0-9_]*(?:::[a-zA-Z_][a-zA-Z0-9_]*)*)`\]"#).unwrap()
-});
-
-/// Preprocess markdown to convert rustdoc shortcut links to explicit links.
-///
-/// Converts `` [`path::Item`] `` to `` [`path::Item`](path::Item) ``
-/// but only if there's no reference definition for that label in the document.
-fn preprocess_shortcut_links(md: &str) -> String {
-    use std::collections::HashSet;
-
-    let mut defined_refs: HashSet<&str> = HashSet::new();
-    for cap in REF_DEF_BACKTICK.captures_iter(md) {
-        defined_refs.insert(cap.get(1).unwrap().as_str());
-    }
-    for cap in REF_DEF_PLAIN.captures_iter(md) {
-        defined_refs.insert(cap.get(1).unwrap().as_str());
-    }
-
-    let re = &*SHORTCUT_LINK;
-
-    let mut result = String::with_capacity(md.len());
-    let mut last_end = 0;
-
-    for cap in re.captures_iter(md) {
-        let full_match = cap.get(0).unwrap();
-        let path = &cap[1];
-
-        // Check if followed by ( or [ - if so, it's already a link.
-        let next_char = md[full_match.end()..].chars().next();
-        let is_already_link = matches!(next_char, Some('(') | Some('['));
-
-        // Check if followed by : - it's a reference definition.
-        let is_ref_definition = matches!(next_char, Some(':'));
-
-        // Check if there's a reference definition for this label.
-        // Note: In CommonMark, [`Foo`] and [Foo] are different labels, but rustdoc
-        // treats them equivalently, so we check both.
-        let has_ref_definition = defined_refs.contains(path);
-
-        result.push_str(&md[last_end..full_match.start()]);
-        if is_already_link || is_ref_definition || has_ref_definition {
-            result.push_str(full_match.as_str());
-        } else {
-            result.push_str(&format!("[`{}`]({})", path, path));
-        }
-        last_end = full_match.end();
-    }
-
-    result.push_str(&md[last_end..]);
-    result
 }
 
 /// Check if a string looks like a Rust path (not a URL).
@@ -586,40 +577,76 @@ mod tests {
         assert_eq!(strip_disambiguator("macro@mac"), (Some(ItemKind::Macro), "mac"));
     }
 
+    /// Render `md` from the crate root of `mycrate`, against the test index.
+    fn render_links(md: &str, pre_resolved: &[(&str, &str)]) -> String {
+        let index = test_index();
+        let highlighter = Highlighter::new();
+        let pre_resolved = pre_resolved.iter()
+            .map(|(text, url)| (text.to_string(), url.to_string()))
+            .collect();
+        render_markdown_with_links(md, &highlighter, Some(&index), "mycrate", 0, &pre_resolved)
+    }
+
     #[test]
-    fn test_preprocess_shortcut_links() {
-        assert_eq!(
-            preprocess_shortcut_links("See [`Foo`] for details"),
-            "See [`Foo`](Foo) for details"
-        );
-        assert_eq!(
-            preprocess_shortcut_links("Link [`foo::Bar`] here"),
-            "Link [`foo::Bar`](foo::Bar) here"
-        );
-        // Should not modify links that already have destinations.
-        assert_eq!(
-            preprocess_shortcut_links("See [`Foo`](other) here"),
-            "See [`Foo`](other) here"
-        );
-        assert_eq!(
-            preprocess_shortcut_links("See [`Foo`][ref] here"),
-            "See [`Foo`][ref] here"
-        );
-        // Should not modify shortcut links that have reference definitions.
-        assert_eq!(
-            preprocess_shortcut_links("See [`HashMap`] for details.\n\n[`HashMap`]: std::collections::HashMap"),
-            "See [`HashMap`] for details.\n\n[`HashMap`]: std::collections::HashMap"
-        );
-        // Should not modify the reference definition line itself.
-        assert_eq!(
-            preprocess_shortcut_links("[`Foo`]: some::path"),
-            "[`Foo`]: some::path"
-        );
-        // Should handle backtick mismatch: usage with backticks, definition without.
-        assert_eq!(
-            preprocess_shortcut_links("See [`HashMap`] for details.\n\n[HashMap]: std::collections::HashMap"),
-            "See [`HashMap`] for details.\n\n[HashMap]: std::collections::HashMap"
-        );
+    fn test_intra_doc_path() {
+        assert_eq!(intra_doc_path("Foo").as_deref(), Some("Foo"));
+        assert_eq!(intra_doc_path("my_fn()").as_deref(), Some("fn@my_fn"));
+        assert_eq!(intra_doc_path("my_macro!").as_deref(), Some("macro@my_macro"));
+        assert_eq!(intra_doc_path("https://example.com"), None);
+        assert_eq!(intra_doc_path("Vec<T>"), None);
+    }
+
+    #[test]
+    fn test_shortcut_links() {
+        let html = render_links("See [`MyStruct`] and [`module::MyEnum`].", &[]);
+        assert!(html.contains(r#"<a href="mycrate/struct.MyStruct.html"><code>MyStruct</code></a>"#), "got: {html}");
+        assert!(html.contains(r#"href="mycrate/module/enum.MyEnum.html""#), "got: {html}");
+
+        let html = render_links("Call [`my_fn()`].", &[]);
+        assert!(html.contains(r#"<a href="mycrate/fn.my_fn.html"><code>my_fn()</code></a>"#), "got: {html}");
+    }
+
+    #[test]
+    fn test_shortcut_links_followed_by_colon() {
+        // Neither is a reference definition: one is mid-line, the other has prose after the colon.
+        let html = render_links("One of [`MyStruct`]: a struct.", &[]);
+        assert!(html.contains(r#"href="mycrate/struct.MyStruct.html""#), "got: {html}");
+
+        let md = "Intro.\n\n[`MyTrait`]: what it does, at length.\n\nSee [`MyTrait`] again.";
+        let html = render_links(md, &[]);
+        assert_eq!(html.matches(r#"href="mycrate/trait.MyTrait.html""#).count(), 2, "got: {html}");
+    }
+
+    #[test]
+    fn test_reference_definitions() {
+        let md = "See [`Thing`] and [other][Other].\n\n[`Thing`]: crate::MyStruct\n[Other]: MyTrait";
+        let html = render_links(md, &[]);
+        assert!(html.contains(r#"<a href="mycrate/struct.MyStruct.html"><code>Thing</code></a>"#), "got: {html}");
+        assert!(html.contains(r#"<a href="mycrate/trait.MyTrait.html">other</a>"#), "got: {html}");
+        assert!(!html.contains("crate::MyStruct"), "got: {html}");
+
+        // An explicit link destination is not replaced.
+        let html = render_links("See [`MyStruct`](https://example.com/).", &[]);
+        assert!(html.contains(r#"href="https://example.com/""#), "got: {html}");
+    }
+
+    #[test]
+    fn test_plain_shortcut_links_need_rustdoc() {
+        // Rustdoc resolved `[MyStruct]`, so it is in the links map. `[i]` is prose.
+        let html = render_links("A [MyStruct] at [i].", &[("MyStruct", "elsewhere.html")]);
+        assert!(html.contains(r#"<a href="elsewhere.html">MyStruct</a>"#), "got: {html}");
+        assert!(html.contains("[i]"), "got: {html}");
+
+        // Without rustdoc's resolution a plain label is not guessed at.
+        let html = render_links("A [MyStruct].", &[]);
+        assert!(!html.contains("<a "), "got: {html}");
+    }
+
+    #[test]
+    fn test_unresolved_links_are_text() {
+        let html = render_links("See [the thing](Self::missing) and [`Missing`].", &[]);
+        assert!(!html.contains("<a "), "got: {html}");
+        assert!(html.contains("See the thing and [<code>Missing</code>]."), "got: {html}");
     }
 
     #[test]

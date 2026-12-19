@@ -39,6 +39,8 @@ pub struct RenderContext<'a> {
     /// Map from an associated item's ID to the ID its page lives on: the
     /// implementing type for an impl member, or the trait itself.
     assoc_item_parents: HashMap<Id, Id>,
+    /// The types and traits in `krate.paths` that can have members, by crate ID and path.
+    member_parents: HashMap<(u32, &'a [String]), (Id, ItemKind)>,
     /// The crate's sidebar tree script, as a URL path from the output directory.
     pub sidebar_tree: String,
 }
@@ -71,6 +73,7 @@ impl<'a> RenderContext<'a> {
         let impl_index = build_impl_index(krate);
         let pages = build_pages(krate, &module_tree);
         let assoc_item_parents = build_assoc_item_parents(krate);
+        let member_parents = build_member_parents(krate);
         let sidebar_tree = sidebar::tree_script_path(&module_tree).display().to_string();
 
         Ok(Self {
@@ -84,6 +87,7 @@ impl<'a> RenderContext<'a> {
             all_crates: all_crates.into(),
             pages,
             assoc_item_parents,
+            member_parents,
             sidebar_tree,
         })
     }
@@ -167,7 +171,7 @@ impl<'a> RenderContext<'a> {
     ///
     /// Takes the item's `links` field (mapping link text to item IDs) and resolves
     /// each ID to an actual HTML URL. The keys are normalized to strip backtick
-    /// wrappers since the markdown preprocessor strips them.
+    /// wrappers, which the markdown renderer strips from link labels too.
     pub fn resolve_item_links<S: BuildHasher>(
         &self,
         links: &std::collections::HashMap<String, Id, S>,
@@ -176,7 +180,6 @@ impl<'a> RenderContext<'a> {
         let mut resolved = HashMap::new();
         for (text, id) in links {
             // The links field keys may have backtick wrappers (`` `Builder` ``).
-            // Strip them since preprocess_shortcut_links removes them from URLs.
             let clean_key = text.trim_matches('`').to_string();
             if let Some(url) = self.resolve_reexport_url(id, current_depth) {
                 resolved.insert(clean_key, url);
@@ -191,20 +194,22 @@ impl<'a> RenderContext<'a> {
 
     /// Resolve an item ID to a URL, preferring the re-export location.
     ///
-    /// Handles types, modules, methods, and enum variants.
+    /// Handles items with pages, and members without: methods, fields,
+    /// associated constants and types, and enum variants.
     fn resolve_reexport_url(&self, id: &Id, current_depth: usize) -> Option<String> {
-        // First check krate.paths (has types, modules, variants, but not methods).
         if let Some(summary) = self.krate.paths.get(id) {
-            // Handle enum variants: link to parent enum page with #variant.Name anchor.
-            if summary.kind == ItemKind::Variant {
-                return self.resolve_variant_url(&summary.path, summary.crate_id, current_depth);
+            // A function is a member when its parent is a type or trait,
+            // otherwise it has a page of its own.
+            if is_member_kind(summary.kind)
+                && let Some(url) = self.resolve_member_url(&summary.path, summary.kind, summary.crate_id, current_depth)
+            {
+                return Some(url);
             }
 
             if summary.crate_id == 0 {
                 // Local items without a page, private ones, are not linked.
                 return self.page_url(id, current_depth);
             } else {
-                // Cross-crate item.
                 return self.resolve_cross_crate_url(
                     &summary.path,
                     summary.kind,
@@ -224,32 +229,52 @@ impl<'a> RenderContext<'a> {
         None
     }
 
-    /// Resolve an enum variant to a URL with #variant.Name anchor.
-    fn resolve_variant_url(
+    /// Resolve a member of a type or trait to its parent's page and the member's anchor.
+    ///
+    /// Returns `None` when the parent is not a type or trait with a page.
+    fn resolve_member_url(
         &self,
-        variant_path: &[String],
+        path: &[String],
+        kind: ItemKind,
         crate_id: u32,
         current_depth: usize,
     ) -> Option<String> {
-        if variant_path.len() < 2 {
-            return None;
-        }
-        // Path is like ["core", "result", "Result", "Ok"].
-        // Parent enum path is everything except last segment.
-        let enum_path = &variant_path[..variant_path.len() - 1];
-        let variant_name = variant_path.last()?;
+        let (name, parent_path) = path.split_last()?;
+        let local_parent = self.member_parents.get(&(crate_id, parent_path));
 
-        let enum_url = if crate_id == 0 {
-            // Find the enum's ID from paths and resolve through re-exports.
-            let enum_id = self.krate.paths.iter()
-                .find(|(_, s)| s.path == enum_path && s.kind == ItemKind::Enum)
-                .map(|(id, _)| id);
-            self.page_url(enum_id?, current_depth)?
+        // Whether the parent's page is one rmxdoc renders, rather than an external one.
+        let (parent_url, parent_kind, rendered) = if crate_id == 0 {
+            let (parent_id, parent_kind) = local_parent?;
+            (self.page_url(parent_id, current_depth)?, *parent_kind, true)
+        } else if let Some(location) = self.global_index
+            .and_then(|index| index.items.get(&parent_path.join("::")))
+            .filter(|location| is_member_parent_kind(location.kind))
+        {
+            (self.build_item_url(&location.path, location.kind, current_depth)?, location.kind, true)
         } else {
-            self.resolve_cross_crate_url(enum_path, ItemKind::Enum, crate_id, current_depth)?
+            // A variant's parent is an enum even when rustdoc did not list it.
+            let parent_kind = match (local_parent, kind) {
+                (Some((_, parent_kind)), _) => *parent_kind,
+                (None, ItemKind::Variant) => ItemKind::Enum,
+                (None, _) => return None,
+            };
+            (self.external_item_url(parent_path, parent_kind, crate_id)?, parent_kind, false)
         };
 
-        Some(format!("{}#variant.{}", enum_url, variant_name))
+        let anchor = match (kind, parent_kind) {
+            (ItemKind::Variant, ItemKind::Enum) => "variant",
+            (ItemKind::Variant, _) => return None,
+            (ItemKind::StructField, _) => "structfield",
+            (ItemKind::Function, _) => "method",
+            (ItemKind::AssocConst, ItemKind::Trait) => "associatedconstant",
+            (ItemKind::AssocType, ItemKind::Trait) => "associatedtype",
+            // rmxdoc anchors every impl member as a method, rustdoc by its kind.
+            (ItemKind::AssocConst | ItemKind::AssocType, _) if rendered => "method",
+            (ItemKind::AssocConst, _) => "associatedconstant",
+            (ItemKind::AssocType, _) => "associatedtype",
+            _ => return None,
+        };
+        Some(format!("{parent_url}#{anchor}.{name}"))
     }
 
     /// Resolve a method/associated function to a URL with #method.name anchor.
@@ -356,6 +381,20 @@ impl<'a> RenderContext<'a> {
         self.render_short_doc_with_item_links(full_docs, current_depth, &empty)
     }
 
+    /// Render the short doc of an item from another crate, as a glob brings in.
+    ///
+    /// Its links are resolved as in its own crate, where `crate::` means that crate.
+    pub fn render_foreign_short_doc(&self, full_docs: &str, home_crate: &str, current_depth: usize) -> String {
+        markdown::render_short_doc(
+            full_docs,
+            &self.highlighter,
+            self.global_index,
+            home_crate,
+            current_depth,
+            &HashMap::new(),
+        )
+    }
+
     /// Render a short doc string with pre-resolved item links.
     pub fn render_short_doc_with_item_links(
         &self,
@@ -421,6 +460,31 @@ fn load_templates() -> AnyResult<Tera> {
     tera.add_raw_template("macro.html", include_str!("../templates/macro.html"))?;
 
     Ok(tera)
+}
+
+/// Whether items of this kind can be members of a type or trait, documented on its page.
+fn is_member_kind(kind: ItemKind) -> bool {
+    matches!(
+        kind,
+        ItemKind::Function
+            | ItemKind::StructField
+            | ItemKind::Variant
+            | ItemKind::AssocConst
+            | ItemKind::AssocType
+    )
+}
+
+/// Whether items of this kind document their members on their own page.
+fn is_member_parent_kind(kind: ItemKind) -> bool {
+    matches!(kind, ItemKind::Struct | ItemKind::Enum | ItemKind::Union | ItemKind::Trait)
+}
+
+/// Index the types and traits in `krate.paths` by crate ID and path, for finding a member's parent.
+fn build_member_parents(krate: &Crate) -> HashMap<(u32, &[String]), (Id, ItemKind)> {
+    krate.paths.iter()
+        .filter(|(_, summary)| is_member_parent_kind(summary.kind))
+        .map(|(id, summary)| ((summary.crate_id, summary.path.as_slice()), (*id, summary.kind)))
+        .collect()
 }
 
 /// Map each associated item to the item whose page it is documented on.

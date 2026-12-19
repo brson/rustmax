@@ -184,13 +184,14 @@ pub fn render_module(ctx: &RenderContext, tree: &ModuleTree) -> AnyResult<String
                 let Some(url) = ctx.canonical_item_url(&glob_item.path, glob_item.kind, depth) else {
                     continue;
                 };
+                let short_doc = match (glob_item.item.and_then(|item| item.docs.as_ref()), glob_item.path.first()) {
+                    (Some(docs), Some(home_crate)) => ctx.render_foreign_short_doc(docs, home_crate, depth),
+                    _ => String::new(),
+                };
                 let summary = ItemSummary {
                     name: glob_item.name,
                     path: url,
-                    short_doc: glob_item.item
-                        .and_then(|item| item.docs.as_ref())
-                        .map(|d| ctx.render_short_doc(d, depth))
-                        .unwrap_or_default(),
+                    short_doc,
                 };
                 match glob_item.kind {
                     ItemKind::Module => modules.push(summary),
